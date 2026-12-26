@@ -157,10 +157,11 @@ try {
       const src = document.createElement('canvas');
       src.width = 96; src.height = iframe ? 49 : 48;
       const img = new ImageType();
-      img.src = src.toDataURL();
+      img.src = URL.createObjectURL(await new Promise(resolve => src.toBlob(resolve)));
       const loading = !img.complete;
       await g.setSource(img, { live: true });
-      const ready = img.naturalWidth === 96 && g.info.source?.join() === [src.width, src.height].join() && g.info.live && g.render();
+      const ready = img.naturalWidth === 96 && g.info.live && g.render() && g.info.source?.join() === [src.width, src.height].join();
+      URL.revokeObjectURL(img.src);
       const broken = new ImageType();
       broken.src = 'data:image/png;base64,AAAA';
       const rejected = await g.setSource(broken, { live: true }).then(() => false, () => true);
@@ -180,7 +181,7 @@ try {
     check(`clearing a pending live image from the ${where} wins`, images.cleared);
   }
 
-  const complete = await page.evaluate(async () => {
+  const liveImages = await page.evaluate(async () => {
     const { createGlass } = await import('/src/index.js');
     const src = document.createElement('canvas');
     src.width = 80; src.height = 40;
@@ -195,6 +196,15 @@ try {
       gl.readPixels(40, 20, 1, 1, gl.RGBA, gl.UNSIGNED_BYTE, pixel);
       return pixel[0] > 200 && pixel[1] < 40;
     }
+    const loading = new Image();
+    const inLoad = new Promise(resolve => { loading.onload = () => resolve(drawsRed()); });
+    loading.src = URL.createObjectURL(await new Promise(resolve => src.toBlob(resolve)));
+    const ready = g.setSource(loading, { live: true });
+    const onload = await inLoad;
+    await ready;
+    URL.revokeObjectURL(loading.src);
+
+    await g.setSource(null);
     const pending = g.setSource(good, { live: true });
     const immediate = drawsRed();
     await Promise.resolve();
@@ -219,12 +229,13 @@ try {
     await good.decode();
     const restored = await switched && drawsRed();
     g.destroy();
-    return { immediate, during, kept, restored };
+    return { onload, immediate, during, kept, restored };
   });
   // Guards for live image behavior that already works on main.
-  check('a complete live image draws before awaiting setSource', complete.immediate);
-  check('the live picture stays visible while a still image loads and after it fails', complete.during && complete.kept);
-  check('switching a live image from A to B and back in one tick still draws A', complete.restored);
+  check('rendering a live image inside onload draws the picture', liveImages.onload);
+  check('a complete live image draws before awaiting setSource', liveImages.immediate);
+  check('the live picture stays visible while a still image loads and after it fails', liveImages.during && liveImages.kept);
+  check('switching a live image from A to B and back in one tick still draws A', liveImages.restored);
 
   const snapshot = await page.evaluate(async () => {
     const { createGlass } = await import('/src/index.js');
