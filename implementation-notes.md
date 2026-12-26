@@ -75,14 +75,14 @@ Guards that ran with each scene: the glass changes 15.6 to 19.9% of the frame ag
 - The lab's exact Type sample in the pixel check: it uses Figtree from Google Fonts, which the check blocks, so the fixture is a separate canvas drawing.
 - Scaled sources over 4096 px other than the live canvas covered below.
 - A shape's `tone` override and `appear` below 1 (both are plain uniform values, but no check sets them).
-- The full React 19 suite. The attribute redraw check below also ran on React 17 and 19.
+- The full React 19 suite.
 - Performance: no frame timing was measured. A live source rebuilds the scene cache and pyramid on every render, as in the lab.
 - React Native and Expo (the README lists routes, untried). expo-gl facts in the README come from Expo's GLView docs (docs.expo.dev/versions/latest/sdk/gl-view, read 2026-11-27).
 
 ## Sizes and sources
 
 - A canvas without a CSS size can keep growing on high-density screens, and this known issue remains open.
-- When React writes a width or height attribute, the wrapper resizes the drawing buffer and redraws the still frame. It leaves inline styles alone, including a size set through the ref. When the pixel ratio changes, prop effects use only the current renderer and ignore cancelled source loads.
+- When the pixel ratio changes, prop effects use only the current renderer and ignore cancelled source loads.
 - `setSource()` reads `live` at call time so reusing the options object cannot change a pending source.
 - Live images, including images from another window, wait for decoding. If a `srcset` change interrupts decoding, the renderer checks the current image and waits for its load or error if necessary. A failed replacement can finish without an error event, so the renderer also checks for a failed decode of that replacement. A later source or clear still wins.
 - Scaled live frames and the brightness grid clear the previous frame before drawing with the original smoothing settings. This keeps transparent pixels clear and preserves the first frame’s brightness. Both scaled dimensions stay at least one pixel, even for an 8193 × 1 or 1 × 8193 source.

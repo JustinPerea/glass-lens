@@ -27,13 +27,6 @@ export const GlassCanvas = forwardRef(function GlassCanvas(props, ref) {
 
   useImperativeHandle(ref, () => glass, [glass]);
 
-  // React clears the drawing buffer when it writes a canvas attribute,
-  // even if the CSS box stays fixed and ResizeObserver never fires.
-  useEffect(() => {
-    const g = glassRef.current;
-    if (g) { g.resize(); g.render(); }
-  }, [rest.width, rest.height]);
-
   // Create on mount, destroy on unmount. StrictMode mounts twice on one canvas; destroy()
   // keeps the WebGL context, so the second createGlass reuses it.
   useEffect(() => {

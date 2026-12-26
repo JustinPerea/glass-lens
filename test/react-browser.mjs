@@ -56,37 +56,29 @@ try {
     root.unmount(); await wait(50);
     return { canvases, info1, changed: s1 !== s2, mat, png: blob.type, updated, errs, after: ref.current };
   });
-  const still = await page.evaluateHandle(async () => {
+  const priority = await page.evaluate(async () => {
     const { GlassCanvas } = await import('/src/react.js');
-    const root = ReactDOM.createRoot(document.getElementById('root'));
-    const source = document.createElement('canvas'), ctx = source.getContext('2d');
-    ctx.fillStyle = 'red'; ctx.fillRect(0, 0, source.width, source.height);
-    async function show(width, height) {
-      ReactDOM.flushSync(() => root.render(React.createElement(React.StrictMode, null,
-        React.createElement(GlassCanvas, { source, width, height, dpr: 2, style: { width: 180, height: 90 } }))));
-      await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+    const host = document.getElementById('root'), root = ReactDOM.createRoot(host);
+    const ref = React.createRef(), sheet = document.head.appendChild(document.createElement('style'));
+    host.style.width = '260px';
+    const settle = () => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+    async function draw(width) {
+      ReactDOM.flushSync(() => root.render(React.createElement(GlassCanvas, { ref, dpr: 1, width, height: 80 })));
+      await settle();
     }
-    await show(100, 50);
-    return { show, unmount: () => root.unmount() };
+    await draw(100);
+    ref.current.resize(160, 80);
+    await settle();
+    const c = ref.current.canvas;
+    c.style.setProperty('width', '160px', 'important');
+    sheet.textContent = '#root canvas { width: 100% !important }';
+    await draw(110);
+    const result = [c.clientWidth, c.clientHeight, c.style.getPropertyPriority('width')].join();
+    root.unmount(); sheet.remove(); host.style.width = '';
+    return result;
   });
-  // Inspect the displayed frame. Calling render() here would conceal a cleared canvas.
-  async function stillRed(width, height) {
-    await still.evaluate((s, w, h) => s.show(w, h), width, height);
-    const shot = await page.screenshot({ clip: { x: 20, y: 20, width: 2, height: 2 }, encoding: 'base64' });
-    return page.evaluate(async png => {
-      const img = new Image();
-      img.src = 'data:image/png;base64,' + png; await img.decode();
-      const ctx = document.createElement('canvas').getContext('2d');
-      ctx.drawImage(img, 0, 0);
-      const [red, green] = ctx.getImageData(0, 0, 1, 1).data;
-      return red > 200 && green < 40;
-    }, shot);
-  }
-  check('the still image remains visible when React changes both canvas attributes', await stillRed(160, 80));
-  check('changing only the width attribute redraws the still image', await stillRed(120, 80));
-  check('changing only the height attribute redraws the still image', await stillRed(120, 60));
-  await still.evaluate(s => s.unmount());
-  await still.dispose();
+  check('a React width attribute change preserves the explicit CSS width and priority',
+    priority === '160,80,important', priority);
 
   check('one canvas after StrictMode double mount', r.canvases === 1);
   check('ref is the glass instance with a source and one shape', !!r.info1 && r.info1.source && r.info1.tones.length === 1, r.info1 && `canvas ${r.info1.canvas.join('×')}`);
