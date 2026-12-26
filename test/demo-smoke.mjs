@@ -138,31 +138,36 @@ try {
   });
   check('quick start: a loading <img> is awaited and drawn', !qs.completeBefore && qs.drew && qs.imgSrc === '640,480');
   check('an OffscreenCanvas source draws', qs.offDrew && qs.offSrc === '300,200');
-  const images = await page.evaluate(async () => {
-    const { createGlass } = await import('/src/index.js');
-    const g = createGlass(document.createElement('canvas'), { width: 64, height: 32 });
-    const src = document.createElement('canvas');
-    src.width = 96; src.height = 48;
-    const img = new Image();
-    img.src = src.toDataURL();
-    const loading = !img.complete;
-    await g.setSource(img, { live: true });
-    const ready = img.naturalWidth === 96 && g.info.source?.join() === '96,48' && g.info.live && g.render();
-    const broken = new Image();
-    broken.src = 'data:image/png;base64,AAAA';
-    const rejected = await g.setSource(broken, { live: true }).then(() => false, () => true);
-    const late = new Image();
-    late.src = src.toDataURL();
-    const pending = g.setSource(late, { live: true });
-    await g.setSource(null);
-    await pending;
-    const cleared = !g.info.source && !g.info.live && !g.render();
-    g.destroy();
-    return { loading, ready, rejected, cleared };
-  });
-  check('a loading live image is drawable when setSource resolves', images.loading && images.ready);
-  check('a broken live image rejects', images.rejected);
-  check('clearing a pending live image wins', images.cleared);
+  for (const iframe of [false, true]) {
+    const images = await page.evaluate(async iframe => {
+      const { createGlass } = await import('/src/index.js');
+      const g = createGlass(document.createElement('canvas'), { width: 64, height: 32 });
+      const frame = iframe && document.body.appendChild(document.createElement('iframe'));
+      const ImageType = frame ? frame.contentWindow.Image : Image;
+      const src = document.createElement('canvas');
+      src.width = 96; src.height = iframe ? 49 : 48;
+      const img = new ImageType();
+      img.src = src.toDataURL();
+      const loading = !img.complete;
+      await g.setSource(img, { live: true });
+      const ready = img.naturalWidth === 96 && g.info.source?.join() === [src.width, src.height].join() && g.info.live && g.render();
+      const broken = new ImageType();
+      broken.src = 'data:image/png;base64,AAAA';
+      const rejected = await g.setSource(broken, { live: true }).then(() => false, () => true);
+      const late = new ImageType();
+      late.src = src.toDataURL();
+      const pending = g.setSource(late, { live: true });
+      await g.setSource(null);
+      await pending;
+      const cleared = !g.info.source && !g.info.live && !g.render();
+      g.destroy(); if (frame) frame.remove();
+      return { loading, ready, rejected, cleared };
+    }, iframe);
+    const where = iframe ? 'iframe' : 'page';
+    check(`a loading live image from the ${where} is drawable when setSource resolves`, images.loading && images.ready);
+    check(`a broken live image from the ${where} rejects`, images.rejected);
+    check(`clearing a pending live image from the ${where} wins`, images.cleared);
+  }
   const scaled = await page.evaluate(async () => {
     const { createGlass } = await import('/src/index.js');
     const g = createGlass(document.createElement('canvas'), { width: 128, height: 32 });

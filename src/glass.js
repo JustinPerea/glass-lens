@@ -407,7 +407,8 @@ export function createGlass(canvas, options = {}) {
     const gen = ++srcGen;
     if (src == null) { img = null; live = null; imgTex && gl.deleteTexture(imgTex); imgTex = null; imgTexW = imgTexH = 0; lumLin = null; return Promise.resolve(); }
     const isVideo = typeof HTMLVideoElement !== 'undefined' && src instanceof HTMLVideoElement;
-    const isImg = typeof HTMLImageElement !== 'undefined' && src instanceof HTMLImageElement;
+    // An image from another window has a different HTMLImageElement constructor.
+    const isImg = src.localName === 'img';
     function useLive() {
       live = { el: src, video: isVideo, lastT: -1 }; lumAt = 0;
       if (!isVideo) uploadLive();
