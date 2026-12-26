@@ -614,8 +614,6 @@ export function createGlass(canvas, options = {}) {
     initGL();
     if (live) { live.lastT = -1; } else if (img) uploadImage(img, imgW, imgH);
   };
-  canvas.addEventListener('webglcontextlost', onLost);
-  canvas.addEventListener('webglcontextrestored', onRestored);
 
   function destroy() {
     if (destroyed) return;
@@ -629,13 +627,21 @@ export function createGlass(canvas, options = {}) {
     fb = {}; progs = null; quad = null; imgTex = null; img = null; ownImg = null; live = null; shapes = [];
   }
 
-  // ---- Boot ----
-  initGL();
-  const layout = sizeOpt.w == null || sizeOpt.h == null ? canvasLayout(canvas) : null;
-  resize();
+  // Validate before installing any sizing rules or context listeners.
   if (options.material != null) setMaterial(options.material);
   if (options.shapes) setShapes(options.shapes);
-  const ready = options.source != null ? setSource(options.source) : Promise.resolve();
+  let layout, ready;
+  try {
+    initGL();
+    canvas.addEventListener('webglcontextlost', onLost);
+    canvas.addEventListener('webglcontextrestored', onRestored);
+    if (sizeOpt.w == null || sizeOpt.h == null) layout = canvasLayout(canvas);
+    resize();
+    ready = options.source != null ? setSource(options.source) : Promise.resolve();
+  } catch (error) {
+    destroy();
+    throw error;
+  }
   ready.catch(() => {});   // surfaced through glass.ready
 
   return {

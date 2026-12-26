@@ -56,6 +56,22 @@ try {
     root.unmount(); await wait(50);
     return { canvases, info1, changed: s1 !== s2, mat, png: blob.type, updated, errs, after: ref.current };
   });
+  const failedInit = await page.evaluate(async () => {
+    const { createGlass } = await import('/src/index.js');
+    const c = document.body.appendChild(document.createElement('canvas'));
+    const sheets = [...document.adoptedStyleSheets], original = c.outerHTML;
+    const messages = [];
+    for (const options of [{ material: 'no-such-preset' }, { shapes: [{}] }]) {
+      try { createGlass(c, { dpr: 2, ...options }); }
+      catch (e) { messages.push(e.message); }
+    }
+    const clean = c.outerHTML === original && sheets.length === document.adoptedStyleSheets.length &&
+      sheets.every((s, i) => s === document.adoptedStyleSheets[i]);
+    c.remove();
+    return { messages, clean };
+  });
+  check('a failed renderer leaves no sizing styles or attributes', failedInit.clean && failedInit.messages.length === 2 && /unknown preset/.test(failedInit.messages[0]));
+
   const still = await page.evaluateHandle(async () => {
     const { GlassCanvas } = await import('/src/react.js');
     const root = ReactDOM.createRoot(document.getElementById('root'));
