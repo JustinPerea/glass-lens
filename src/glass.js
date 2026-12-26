@@ -481,8 +481,9 @@ export function createGlass(canvas, options = {}) {
       const after = before && canvas.getBoundingClientRect();
       if (before) for (const axis of ['width', 'height']) {
         if (size[axis] != null || Math.abs(after[axis] - before[axis]) <= 1) continue;
-        pinned[axis] ??= [canvas.style[axis], canvas.style.getPropertyPriority(axis), old[axis]];
+        pinned[axis] ??= { value: canvas.style[axis], priority: canvas.style.getPropertyPriority(axis), attr: old[axis] };
         canvas.style[axis] = before[axis] + 'px';
+        pinned[axis].applied = canvas.style[axis];
       }
     }
     cam.x.x = W / 2; cam.y.x = H / 2;
@@ -527,9 +528,11 @@ export function createGlass(canvas, options = {}) {
     canvas.removeEventListener('webglcontextlost', onLost);
     canvas.removeEventListener('webglcontextrestored', onRestored);
     freeGL();
-    // Restore the natural size too, for a StrictMode remount on this canvas.
-    for (const [axis, [value, priority, attr]] of Object.entries(pinned)) {
-      canvas.style.setProperty(axis, value, priority);
+    // Keep later CSS edits, but restore the natural size for a StrictMode remount.
+    for (const [axis, { value, priority, attr, applied }] of Object.entries(pinned)) {
+      if (canvas.style[axis] === applied && !canvas.style.getPropertyPriority(axis)) {
+        canvas.style.setProperty(axis, value, priority);
+      }
       if (attr == null) canvas.removeAttribute(axis);
       else canvas.setAttribute(axis, attr);
     }

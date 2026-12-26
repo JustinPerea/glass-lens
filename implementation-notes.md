@@ -81,7 +81,7 @@ Guards that ran with each scene: the glass changes 15.6 to 19.9% of the frame ag
 
 ## Sizes and sources
 
-- `resize()` measures the canvas before and after changing the drawing buffer. If an automatic dimension changes by more than one CSS pixel, the renderer holds it at its earlier size. Otherwise the page keeps control. `destroy()` restores the previous inline value, priority and canvas attribute on each affected axis.
+- `resize()` measures the canvas before and after changing the drawing buffer. If an automatic dimension changes by more than one CSS pixel, the renderer holds it at its earlier size. Otherwise the page keeps control. `destroy()` restores the canvas attribute on each held axis. It restores the previous inline size and priority only if the renderer’s own size is still in place.
 - React reapplies the canvas attributes when their props change and redraws the still frame even when CSS keeps the box fixed. When the pixel ratio changes, prop effects use only the current renderer and ignore cancelled source loads.
 - Live images use the same decode and error checks as still images, including images from another window. A later source or clear wins over a pending decode.
 - Scaled live frames and the brightness grid use the 2D copy operation so transparent pixels replace the previous frame. Both scaled dimensions stay at least one pixel, even for an 8193 × 1 or 1 × 8193 source.
