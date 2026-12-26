@@ -39,26 +39,31 @@ export const GlassCanvas = forwardRef(function GlassCanvas(props, ref) {
     return () => { ro?.disconnect(); g.destroy(); glassRef.current = null; setGlass(null); };
   }, [dpr]);
 
+  // When dpr changes, the effect above replaces the renderer before state catches up.
+  // Apply props only to the current instance.
   useEffect(() => {
-    if (!glass) return;
+    if (!glass || glass !== glassRef.current) return;
     let cancelled = false;
-    glass.setSource(source ?? null, { live }).then(() => { if (!cancelled) glass.render(); }, e => errRef.current?.(e));
+    glass.setSource(source ?? null, { live }).then(
+      () => { if (!cancelled) glass.render(); },
+      e => { if (!cancelled) errRef.current?.(e); },
+    );
     return () => { cancelled = true; };
   }, [glass, source, live]);
 
   useEffect(() => {
-    if (!glass) return;
+    if (!glass || glass !== glassRef.current) return;
     try { glass.setShapes(shapes || []); glass.render(); } catch (e) { errRef.current?.(e); }
   }, [glass, shapes]);
 
   useEffect(() => {
-    if (!glass) return;
+    if (!glass || glass !== glassRef.current) return;
     try { glass.setMaterial(material); glass.render(); } catch (e) { errRef.current?.(e); }
   }, [glass, material]);
 
   // Moving sources redraw every frame.
   useEffect(() => {
-    if (!glass || !(live || isVideo(source))) return undefined;
+    if (!glass || glass !== glassRef.current || !(live || isVideo(source))) return undefined;
     let id = requestAnimationFrame(function loop() { glass.render(); id = requestAnimationFrame(loop); });
     return () => cancelAnimationFrame(id);
   }, [glass, source, live]);

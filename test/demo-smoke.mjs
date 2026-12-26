@@ -37,10 +37,14 @@ try {
   check('the background moves', a !== b);
 
   const box = await page.evaluate(() => { const r = document.getElementById('glass').getBoundingClientRect(); return { x: r.left + scrollX, y: r.top + scrollY, w: r.width, h: r.height }; });
+  const waitForCard = () => page.waitForFunction(() => {
+    const { x, y } = window.demo.card;
+    return x.rest() && y.rest();
+  }, { timeout: 30000 });
   const c0 = await page.evaluate(() => [window.demo.card.x.x, window.demo.card.y.x]);
   await page.mouse.move(box.x + c0[0], box.y + c0[1]); await page.mouse.down();
   await page.mouse.move(box.x + c0[0] - 150, box.y + c0[1] + 60, { steps: 8 }); await page.mouse.up();
-  await new Promise(r => setTimeout(r, 1500));
+  await waitForCard();
   const c1 = await page.evaluate(() => [window.demo.card.x.x, window.demo.card.y.x]);
   check('dragging moves the card on its spring', Math.abs(c1[0] - (c0[0] - 150)) < 2 && Math.abs(c1[1] - (c0[1] + 60)) < 2, `${c0.map(Math.round)} -> ${c1.map(Math.round)}`);
 
@@ -49,6 +53,30 @@ try {
   const png = await page.evaluate(async () => { const b = await window.demo.glass.toBlob(); const u = new Uint8Array(await b.arrayBuffer()); return { type: b.type, size: b.size, sig: Array.from(u.slice(0, 4)) }; });
   check('Save PNG (toBlob) gives a PNG', png.type === 'image/png' && png.sig.join() === '137,80,78,71', `${png.size} bytes`);
 
+  // The stage can become too narrow for the capsule while the animation is running.
+  await page.setViewport({ width: 152, height: 700, deviceScaleFactor: 2 });
+  await page.waitForFunction(() => window.demo.glass.info.width === 120);
+  await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+  check('a 152 px viewport keeps the moving stage valid', !errors.length, errors.join(' | '));
+  await page.setViewport({ width: 320, height: 700, deviceScaleFactor: 2 });
+  const narrow = await page.evaluate(async () => {
+    await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+    const { glass, card } = window.demo;
+    const r = glass.canvas.getBoundingClientRect();
+    const inside = (s, limit) => [s.x, s.t].every(v => v > 0 && v < limit);
+    return { reachable: inside(card.x, r.width) && inside(card.y, r.height),
+      x: r.left + card.x.x, y: r.top + card.y.x, target: card.x.t };
+  });
+  check('the card and its target stay reachable after shrinking the stage', narrow.reachable);
+  if (narrow.reachable) {
+    await page.mouse.move(narrow.x, narrow.y); await page.mouse.down();
+    const dx = narrow.target > 144 ? -30 : 30;
+    await page.mouse.move(narrow.x + dx, narrow.y); await page.mouse.up();
+    await waitForCard();
+    const x = await page.evaluate(() => window.demo.card.x.x);
+    check('the card still moves after widening', Math.abs(x - narrow.target - dx) < 2, `${narrow.target} -> ${x}`);
+  }
+
   // A picked image file.
   const dataUrl = await page.evaluate(() => { const c = document.createElement('canvas'); c.width = 400; c.height = 300; const x = c.getContext('2d'); x.fillStyle = '#123456'; x.fillRect(0, 0, 400, 300); x.fillStyle = '#fedcba'; x.fillRect(100, 50, 200, 200); return c.toDataURL('image/png'); });
   const file = join(tmp, 'pick.png'); writeFileSync(file, Buffer.from(dataUrl.split(',')[1], 'base64'));
@@ -56,6 +84,20 @@ try {
   await page.waitForFunction(() => { const s = window.demo.glass.info.source; return s && s[0] === 400; }, { timeout: 5000 });
   const i2 = await page.evaluate(() => window.demo.glass.info);
   check('a picked image becomes the source', !i2.live && i2.source.join() === '400,300');
+
+  async function toggleMotion(reduce) {
+    await page.evaluate(() => {
+      window.motionChanged = new Promise(resolve => {
+        matchMedia('(prefers-reduced-motion: reduce)').addEventListener('change',
+          () => requestAnimationFrame(() => resolve()), { once: true });
+      });
+    });
+    await page.emulateMediaFeatures([{ name: 'prefers-reduced-motion', value: reduce ? 'reduce' : 'no-preference' }]);
+    await page.evaluate(() => window.motionChanged);
+    return page.evaluate(() => window.demo.glass.info);
+  }
+  const still = await toggleMotion(true), restored = await toggleMotion(false);
+  check('motion changes keep the picked image', [still, restored].every(i => !i.live && i.source?.join() === '400,300'));
 
   // A video source: recorded in the page from a moving canvas, then played.
   const vid = await page.evaluate(async () => {
@@ -66,17 +108,27 @@ try {
     let f = 0; const id = setInterval(() => { x.fillStyle = `hsl(${f * 12},70%,50%)`; x.fillRect(0, 0, 320, 240); x.fillStyle = '#fff'; x.fillRect((f * 9) % 320, 80, 40, 80); f++; }, 33);
     rec.start(); await new Promise(r => setTimeout(r, 1500)); rec.stop(); clearInterval(id);
     await new Promise(r => { rec.onstop = r; });
-    const v = document.createElement('video'); v.muted = true; v.loop = true; v.playsInline = true; v.src = URL.createObjectURL(new Blob(parts, { type: 'video/webm' }));
-    await new Promise((res, rej) => { v.onloadeddata = res; v.onerror = rej; });
-    await v.play();
-    const g = window.demo.glass; await g.setSource(v);
-    const cv = g.canvas, gl = cv.getContext('webgl2');
-    const grab = () => { g.render(); const p = new Uint8Array(4 * 32); gl.readPixels(0, cv.height >> 1, 32, 1, gl.RGBA, gl.UNSIGNED_BYTE, p); return Array.from(p).join(); };
-    const s1 = grab(); await new Promise(r => setTimeout(r, 500)); const s2 = grab();
-    return { live: g.info.live, source: g.info.source, changed: s1 !== s2 };
+    const files = new DataTransfer();
+    files.items.add(new File(parts, 'pick.webm', { type: 'video/webm' }));
+    const input = document.getElementById('file');
+    input.files = files.files;
+    input.dispatchEvent(new Event('change'));
   });
-  if (vid.skipped) console.log('skip video: ' + vid.skipped);
-  else check('a playing video source updates the frame', vid.live && vid.source.join() === '320,240' && vid.changed);
+  if (vid?.skipped) console.log('skip video: ' + vid.skipped);
+  else {
+    await page.waitForFunction(() => window.demo.glass.info.source?.[0] === 320, { timeout: 5000 });
+    const changes = async () => {
+      const first = await sig();
+      await new Promise(resolve => setTimeout(resolve, 350));
+      return first !== await sig();
+    };
+    check('a playing video source updates the frame', await changes());
+    const paused = await toggleMotion(true);
+    const held = !(await changes());
+    const resumed = await toggleMotion(false);
+    check('motion changes keep the picked video', [paused, resumed].every(i => i.live && i.source?.join() === '320,240'));
+    check('reduced motion pauses the video and turning it off resumes playback', held && await changes());
+  }
   // The README's quick start: an <img> still loading is awaited; then an OffscreenCanvas source.
   const qs = await page.evaluate(async () => {
     const { createGlass } = await import('/src/index.js');
@@ -96,6 +148,140 @@ try {
   });
   check('quick start: a loading <img> is awaited and drawn', !qs.completeBefore && qs.drew && qs.imgSrc === '640,480');
   check('an OffscreenCanvas source draws', qs.offDrew && qs.offSrc === '300,200');
+
+  // The page and broken-image cases guard behavior that already works on main.
+  for (const iframe of [false, true]) {
+    const images = await page.evaluate(async iframe => {
+      const { createGlass } = await import('/src/index.js');
+      const g = createGlass(document.createElement('canvas'), { width: 64, height: 32 });
+      const frame = iframe && document.body.appendChild(document.createElement('iframe'));
+      const ImageType = frame ? frame.contentWindow.Image : Image;
+      const src = document.createElement('canvas');
+      src.width = 96; src.height = iframe ? 49 : 48;
+      const img = new ImageType();
+      img.src = URL.createObjectURL(await new Promise(resolve => src.toBlob(resolve)));
+      const loading = !img.complete;
+      const loaded = await g.setSource(img).then(() => true, () => false);
+      const ready = loaded && img.naturalWidth === 96 && !g.info.live && g.render() &&
+        g.info.source?.join() === [src.width, src.height].join();
+      URL.revokeObjectURL(img.src);
+      const broken = new ImageType(96, 48);
+      broken.src = 'data:image/png;base64,AAAA';
+      const rejected = await g.setSource(broken).then(() => false, () => true);
+      g.destroy(); if (frame) frame.remove();
+      return { loading, ready, rejected };
+    }, iframe);
+    const where = iframe ? 'iframe' : 'page';
+    check(`a loading still image from the ${where} is drawable when setSource resolves`, images.loading && images.ready);
+    check(`a broken still image from the ${where} rejects`, images.rejected);
+  }
+
+  // Guard for main's handling of a 1 × 1 image whose natural dimensions round to zero at 2x.
+  const density = await page.evaluate(async () => {
+    const { createGlass } = await import('/src/index.js');
+    const ctx = document.createElement('canvas').getContext('2d');
+    ctx.canvas.width = ctx.canvas.height = 1;
+    ctx.fillStyle = 'red'; ctx.fillRect(0, 0, 1, 1);
+    const image = new Image(80, 40);
+    image.srcset = ctx.canvas.toDataURL() + ' 2x';
+    await image.decode();
+    const g = createGlass(document.createElement('canvas'), { width: 80, height: 40, dpr: 1 });
+    const ready = g.setSource(image, { live: true });
+    const drawn = g.render();
+    const gl = g.canvas.getContext('webgl2'), pixel = new Uint8Array(4);
+    gl.readPixels(40, 20, 1, 1, gl.RGBA, gl.UNSIGNED_BYTE, pixel);
+    await ready;
+    g.destroy();
+    return { drawn, rgb: Array.from(pixel.slice(0, 3)) };
+  });
+  check('a decoded 2x live image draws red before awaiting setSource',
+    density.drawn && density.rgb[0] > 200 && density.rgb[1] < 40 && density.rgb[2] < 40, 'RGB ' + density.rgb.join(', '));
+
+  const snapshot = await page.evaluate(async () => {
+    const { createGlass } = await import('/src/index.js');
+    const g = createGlass(document.createElement('canvas'), { width: 64, height: 32 });
+    const src = document.createElement('canvas'), options = { live: false };
+    const pending = g.setSource(src, options);
+    options.live = true;
+    await pending;
+    const still = !g.info.live && g.render();
+    g.destroy();
+    return still;
+  });
+  // Guard for main's handling of reused options.
+  check('reusing the options object cannot turn a still canvas live', snapshot);
+
+  const circle = await page.evaluate(async () => {
+    const { createGlass } = await import('/src/index.js');
+    const { drawFixture } = await import('/test/fixture.js');
+    const image = new Image();
+    image.src = drawFixture().toDataURL();
+    await image.decode();
+    const g = createGlass(document.createElement('canvas'), { width: 640, height: 400, dpr: 1, material: 'frosted' });
+    await g.setSource(image, { live: true });
+    g.setShapes([{ kind: 'circle', x: 550, y: 220, w: 48 }]);
+    g.render();
+    // The center lies between four pixel centers. Sample all four in WebGL coordinates.
+    const gl = g.canvas.getContext('webgl2'), p = new Uint8Array(16);
+    gl.readPixels(549, 179, 2, 2, gl.RGBA, gl.UNSIGNED_BYTE, p);
+    const rgb = [0, 1, 2].map(i => Math.floor((p[i] + p[i + 4] + p[i + 8] + p[i + 12]) / 4));
+    const tone = g.info.tones[0];
+    g.destroy();
+    return { tone, rgb };
+  });
+  // Guard for main's dark tone, allowing small differences between renderers.
+  check('a frosted circle over the live fixture starts dark',
+    circle.tone === 1 && [68, 74, 77].every((v, i) => Math.abs(circle.rgb[i] - v) <= 2), 'RGB ' + circle.rgb.join(', '));
+
+  const scaled = await page.evaluate(async () => {
+    const { createGlass } = await import('/src/index.js');
+    const g = createGlass(document.createElement('canvas'), { width: 128, height: 32 });
+    const src = document.createElement('canvas');
+    src.width = 5120; src.height = 128;
+    const ctx = src.getContext('2d');
+    ctx.fillStyle = 'white'; ctx.fillRect(0, 0, src.width, src.height);
+    await g.setSource(src, { live: true });
+    g.setShapes([{ kind: 'circle', x: 64, y: 16, w: 24 }]);
+    const bright = g.info;
+    ctx.clearRect(0, 0, src.width, src.height);
+    await new Promise(resolve => setTimeout(resolve, 550)); // tone sampling interval is 500 ms
+    g.render();
+    const dark = g.info;
+
+    g.setShapes([]);
+    ctx.fillRect(0, 0, src.width, src.height);
+    const gl = g.canvas.getContext('webgl2');
+    const sample = () => {
+      g.render();
+      const p = new Uint8Array(4);
+      gl.readPixels(g.canvas.width / 2, g.canvas.height / 2, 1, 1, gl.RGBA, gl.UNSIGNED_BYTE, p);
+      return p[0];
+    };
+    const before = sample();
+    ctx.clearRect(2400, 0, 320, src.height);
+    const after = sample();
+
+    // At 8193 px the short side scales below half a pixel. Resizing clears the source.
+    function strip(side) {
+      src.width = src.height = 1;
+      src[side] = 8192;
+      ctx.fillStyle = 'red'; ctx.fillRect(0, 0, src.width, src.height);
+      const red = sample();
+      src[side] = 8193;
+      return [red, sample()];
+    }
+    const wide = strip('width'), tall = strip('height');
+    g.destroy();
+    return { before, after, bright, dark, wide, tall };
+  });
+  check('cleared pixels disappear from a scaled live canvas', scaled.before > 200 && scaled.after < 10, `red ${scaled.before} -> ${scaled.after}`);
+  check('automatic tone follows clearing a white live canvas',
+    scaled.bright.meanLum > 0.99 && scaled.bright.tones[0] === 0 && scaled.dark.tones[0] === 1 && scaled.dark.meanLum < 0.01,
+    `brightness ${scaled.bright.meanLum} -> ${scaled.dark.meanLum}`);
+  for (const [size, [before, after]] of [['8193×1', scaled.wide], ['1×8193', scaled.tall]]) {
+    check(`resizing a live canvas to ${size} clears the old frame`, before > 200 && after < 10, `red ${before} -> ${after}`);
+  }
+
   check('no page errors', errors.length === 0, errors.join(' | '));
 } finally {
   await close(browser); child.kill(); rmSync(tmp, { recursive: true, force: true });

@@ -297,7 +297,15 @@ export function createGlass(canvas, options = {}) {
     }
   }
 
-  // ---- Light or dark per shape, measured on a small copy of the image (lab, verbatim) ----
+  // A canvas (including OffscreenCanvas) or video can lose pixels between frames.
+  function copyFrame(cx, source) {
+    if (typeof source.getContext === 'function' || source.localName === 'video') {
+      cx.clearRect(0, 0, cx.canvas.width, cx.canvas.height);
+    }
+    cx.drawImage(source, 0, 0, cx.canvas.width, cx.canvas.height);
+  }
+
+  // ---- Light or dark per shape, measured on a small copy of the image ----
   // The whole image is kept as a small grid of linear luminance. Lookups map world
   // points through the cover fit and the scroll offset (mirrored, like the texture).
   function buildLum() {
@@ -307,7 +315,7 @@ export function createGlass(canvas, options = {}) {
     if (lumCanvas.width !== lw || lumCanvas.height !== lh) { lumCanvas.width = lw; lumCanvas.height = lh; }
     const cx = lumCanvas.getContext('2d', { willReadFrequently: true });
     let data;
-    try { cx.imageSmoothingQuality = 'high'; cx.drawImage(img, 0, 0, lw, lh); data = cx.getImageData(0, 0, lw, lh).data; } catch (_) { return; }
+    try { cx.imageSmoothingQuality = 'high'; copyFrame(cx, img); data = cx.getImageData(0, 0, lw, lh).data; } catch (_) { return; }
     if (!lumLin || lumLin.length !== lw * lh) lumLin = new Float32Array(lw * lh);
     lumW = lw; lumH = lh;
     for (let i = 0, j = 0; i < lumLin.length; i++, j += 4) lumLin[i] = 0.2126 * LIN[data[j]] + 0.7152 * LIN[data[j + 1]] + 0.0722 * LIN[data[j + 2]];
@@ -376,10 +384,11 @@ export function createGlass(canvas, options = {}) {
     if (!w || !h) return false;
     let src = el, uw = w, uh = h;
     if (Math.max(w, h) > m) {
-      const k = m / Math.max(w, h); uw = Math.round(w * k); uh = Math.round(h * k);
+      const k = m / Math.max(w, h);
+      uw = Math.max(1, Math.round(w * k)); uh = Math.max(1, Math.round(h * k));
       liveScale ||= document.createElement('canvas');
       if (liveScale.width !== uw || liveScale.height !== uh) { liveScale.width = uw; liveScale.height = uh; }
-      liveScale.getContext('2d').drawImage(el, 0, 0, uw, uh); src = liveScale;
+      copyFrame(liveScale.getContext('2d'), el); src = liveScale;
     }
     const resized = w !== imgW || h !== imgH;
     img = el; imgW = w; imgH = h;
@@ -410,7 +419,8 @@ export function createGlass(canvas, options = {}) {
       if (!isVideo) uploadLive();
       return Promise.resolve();
     }
-    const isImg = typeof HTMLImageElement !== 'undefined' && src instanceof HTMLImageElement;
+    // An image from another window has a different HTMLImageElement constructor.
+    const isImg = src.localName === 'img';
     const ready = isImg && !(src.complete && src.naturalWidth) ? src.decode() : Promise.resolve();
     return ready.then(() => {
       if (gen !== srcGen || destroyed) return;                 // a later source wins
@@ -504,8 +514,6 @@ export function createGlass(canvas, options = {}) {
     initGL();
     if (live) { live.lastT = -1; } else if (img) uploadImage(img, imgW, imgH);
   };
-  canvas.addEventListener('webglcontextlost', onLost);
-  canvas.addEventListener('webglcontextrestored', onRestored);
 
   function destroy() {
     if (destroyed) return;
@@ -518,12 +526,20 @@ export function createGlass(canvas, options = {}) {
     fb = {}; progs = null; quad = null; imgTex = null; img = null; ownImg = null; live = null; shapes = [];
   }
 
-  // ---- Boot ----
-  initGL();
-  resize();
+  // Validate before resizing or installing context listeners.
   if (options.material != null) setMaterial(options.material);
   if (options.shapes) setShapes(options.shapes);
-  const ready = options.source != null ? setSource(options.source) : Promise.resolve();
+  let ready;
+  try {
+    initGL();
+    canvas.addEventListener('webglcontextlost', onLost);
+    canvas.addEventListener('webglcontextrestored', onRestored);
+    resize();
+    ready = options.source != null ? setSource(options.source) : Promise.resolve();
+  } catch (error) {
+    destroy();
+    throw error;
+  }
   ready.catch(() => {});   // surfaced through glass.ready
 
   return {

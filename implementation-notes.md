@@ -41,7 +41,7 @@ Source: Lab 03 "Liquid glass", good-machines commit 4686091, `site/lab/liquid-gl
 ## Decisions not in the brief
 
 - **x and y are centres**, as in the lab (where springs and the shader use centres).
-- **`setSource` always returns a Promise**, so an `<img>` still loading can be awaited; a later call wins over an earlier one still decoding (the lab's `srcGen`).
+- **`setSource` waits for still images to decode** and rejects broken ones, including images from another window. A later call wins over an earlier one still decoding (the lab's `srcGen`).
 - **`setMaterial(object)` merges onto the current settings**; with a `preset` key it starts from that preset. Values go through the lab's `coerce`, so wrong types are ignored and numbers are clamped to the `PARAMS` ranges.
 - **Per-shape `material`** resolves against the scene's settings, and the four scene-only keys always come from the scene, as in the lab.
 - **`destroy()` keeps the WebGL context** so React StrictMode's remount works on the same canvas; check:pixels and check:react cover it.
@@ -73,8 +73,19 @@ Guards that ran with each scene: the glass changes 15.6 to 19.9% of the frame ag
 
 - Any browser other than headless Chrome 158 on macOS, any other GPU, any phone.
 - The lab's exact Type sample in the pixel check: it uses Figtree from Google Fonts, which the check blocks, so the fixture is a separate canvas drawing.
-- Sources larger than 4096 px through the scaled path.
+- Scaled sources over 4096 px other than the live canvas covered below.
 - A shape's `tone` override and `appear` below 1 (both are plain uniform values, but no check sets them).
-- React 19, and the React wrapper's `ResizeObserver` resizing.
+- The full React 19 suite.
 - Performance: no frame timing was measured. A live source rebuilds the scene cache and pyramid on every render, as in the lab.
 - React Native and Expo (the README lists routes, untried). expo-gl facts in the README come from Expo's GLView docs (docs.expo.dev/versions/latest/sdk/gl-view, read 2026-11-27).
+
+## Sizes and sources
+
+- A canvas without a CSS size can keep growing on high-density screens, and this known issue remains open.
+- When the pixel ratio changes, prop effects use only the current renderer and ignore cancelled source loads.
+- `setSource()` reads `live` at call time so reusing the options object cannot change a pending source.
+- With `live: true`, `setSource()` can resolve while an image is still loading or after it has failed, a known open limitation.
+- As before, a damaged image file that keeps its dimensions can draw black without an error, and this known limitation remains open.
+- Before drawing a canvas or video into the scaled copy or brightness grid, the renderer clears the destination so transparent pixels replace the old frame. The smoothing settings stay the same. Both scaled dimensions stay at least one pixel, even for an 8193 × 1 or 1 × 8193 source.
+- After a stage resize, the demo brings the card and its spring target inside the new bounds. It omits the capsule when there is no room for it.
+- A motion preference change rebuilds only a built-in background. An uploaded image stays in place and an uploaded video pauses or resumes on the same element.
