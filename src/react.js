@@ -27,20 +27,12 @@ export const GlassCanvas = forwardRef(function GlassCanvas(props, ref) {
 
   useImperativeHandle(ref, () => glass, [glass]);
 
-  // An attribute change clears the frame even when the CSS box stays fixed.
-  // Release automatic inline sizes and reapply both attributes, since React
-  // skips an unchanged prop even if the drawing buffer has replaced it.
+  // React clears the drawing buffer when it writes a canvas attribute,
+  // even if the CSS box stays fixed and ResizeObserver never fires.
   useEffect(() => {
-    const c = canvasRef.current, g = glassRef.current;
-    if (!c) return;
-    for (const axis of ['width', 'height']) {
-      const inline = rest.style?.[axis] ?? '';
-      if (g && typeof inline === 'string' && c.style[axis] !== inline) c.style[axis] = inline;
-      if (rest[axis] == null) c.removeAttribute(axis);
-      else if (c[axis] !== Number(rest[axis])) c.setAttribute(axis, rest[axis]);
-    }
+    const g = glassRef.current;
     if (g) { g.resize(); g.render(); }
-  }, [rest.width, rest.height, dpr]);
+  }, [rest.width, rest.height]);
 
   // Create on mount, destroy on unmount. StrictMode mounts twice on one canvas; destroy()
   // keeps the WebGL context, so the second createGlass reuses it.

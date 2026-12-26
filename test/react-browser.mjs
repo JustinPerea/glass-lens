@@ -69,7 +69,7 @@ try {
       const c = ref.current.canvas;
       return [c.clientWidth, c.clientHeight, c.width, c.height].join();
     }
-    return { show, unmount: () => root.unmount() };
+    return { show, ref, unmount: () => root.unmount() };
   });
   // Inspect the displayed frame. Calling render() here would conceal a cleared canvas.
   async function stillRed() {
@@ -83,21 +83,22 @@ try {
       return red > 200 && green < 40;
     }, shot);
   }
-  const show = width => still.evaluate((s, w) => s.show({ width: w, height: w / 2, dpr: 2, style: { maxWidth: 180 } }), width);
+  const show = (width, key) => still.evaluate((s, props) => s.show(props),
+    { key, width, height: width / 2, dpr: 2, style: { maxWidth: 180 } });
   const first = await show(100), second = await show(160);
-  check('React attributes resize the layout and buffer under max-width',
-    first === '100,50,200,100' && second === '160,80,320,160', first + ' -> ' + second);
+  check('an unsized canvas keeps its starting size after an attribute change at DPR 2',
+    first === '100,50,200,100' && second === first, first + ' -> ' + second);
   check('the still image remains visible after an attribute update', await stillRed());
-  const capped = await show(320), sameBox = await show(300);
-  check('a new width equal to the previous buffer width still updates layout', capped === '180,90,360,180', capped);
+  const capped = await show(320, 'capped'), sameBox = await show(300, 'capped');
+  check('max-width limits the layout and drawing buffer', capped === '180,90,360,180', capped);
   check('an attribute change redraws even when max-width keeps the box fixed', sameBox === capped && await stillRed(), sameBox);
   const widthOnly = await still.evaluate(async s => {
-    const props = { height: 60, dpr: 2, style: { maxWidth: 180, width: 'auto' } };
+    const props = { key: 'width', height: 60, dpr: 2, style: { maxWidth: 180, width: 'auto' } };
     await s.show({ ...props, width: 120 });
     return s.show({ ...props, width: 160 });
   });
-  check('changing only the width keeps the original height and still image',
-    widthOnly === '160,60,320,120' && await stillRed(), widthOnly);
+  check('changing only the width attribute keeps the starting size and still image',
+    widthOnly === '120,60,240,120' && await stillRed(), widthOnly);
 
   const cssSizes = await still.evaluate(async ({ show }) => {
     await show({ key: 'css', dpr: 2, style: { maxWidth: 310, maxHeight: 155 } });
@@ -108,6 +109,16 @@ try {
   });
   check('changing DPR preserves the CSS size supplied after mount',
     cssSizes[0] === '120,80,240,160' && cssSizes[1] === '120,80,120,80', cssSizes.join(' -> '));
+
+  const refSize = await still.evaluate(async ({ show, ref }) => {
+    await show({ key: 'ref', dpr: 1, width: 100, height: 50 });
+    const { style } = ref.current.canvas;
+    style.width = '220px'; style.height = '110px';
+    const size = await show({ key: 'ref', dpr: 1, width: 110, height: 55 });
+    return [style.width, style.height, size].join();
+  });
+  check('changing canvas attributes preserves the inline size set through the ref',
+    refSize === '220px,110px,220,110,220,110', refSize);
   await still.evaluate(s => s.unmount());
   await still.dispose();
 
