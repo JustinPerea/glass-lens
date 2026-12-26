@@ -49,6 +49,11 @@ try {
   const png = await page.evaluate(async () => { const b = await window.demo.glass.toBlob(); const u = new Uint8Array(await b.arrayBuffer()); return { type: b.type, size: b.size, sig: Array.from(u.slice(0, 4)) }; });
   check('Save PNG (toBlob) gives a PNG', png.type === 'image/png' && png.sig.join() === '137,80,78,71', `${png.size} bytes`);
 
+  // The stage can become too narrow for the capsule while the animation is running.
+  await page.setViewport({ width: 152, height: 700, deviceScaleFactor: 2 });
+  await page.waitForFunction(() => window.demo.glass.info.width === 120);
+  await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+  check('a 152 px viewport keeps the moving stage valid', !errors.length, errors.join(' | '));
   await page.setViewport({ width: 320, height: 700, deviceScaleFactor: 2 });
   const narrow = await page.evaluate(async () => {
     await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
@@ -63,8 +68,9 @@ try {
     await page.mouse.move(narrow.x, narrow.y); await page.mouse.down();
     const dx = narrow.target > 144 ? -30 : 30;
     await page.mouse.move(narrow.x + dx, narrow.y); await page.mouse.up();
-    const target = await page.evaluate(() => window.demo.card.x.t);
-    check('the card still drags after resize', Math.abs(target - narrow.target - dx) < 2);
+    await new Promise(resolve => setTimeout(resolve, 900));
+    const x = await page.evaluate(() => window.demo.card.x.x);
+    check('the card still moves after widening', Math.abs(x - narrow.target - dx) < 2, `${narrow.target} -> ${x}`);
   }
 
   // A picked image file.

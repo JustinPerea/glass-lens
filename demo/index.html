@@ -92,16 +92,21 @@ function fitAxis(s, limit, half) {
 function shapes(resized = false) {
   const r = canvas.getBoundingClientRect();
   const W = r.width, H = r.height;
-  const cardW = Math.min(card.w, W - 32), cardH = Math.min(card.h, H * 0.5);
-  if (!layoutDone) { card.x.snap(W / 2); card.y.snap(H / 2 - 20); layoutDone = true; }
+  if (!W || !H) return [];
+  const cardW = Math.min(card.w, Math.max(W / 2, W - 32)), cardH = Math.min(card.h, H * 0.5);
+  if (!layoutDone) { card.x.snap(W / 2); card.y.snap(Math.max(cardH / 2, H / 2 - 20)); layoutDone = true; }
   else if (resized) {
     fitAxis(card.x, W, cardW / 2);
     fitAxis(card.y, H, cardH / 2);
   }
+  const rect = { kind: 'rect', x: card.x.x, y: card.y.x, w: cardW, h: cardH,
+    r: Math.min(card.r, cardW / 2, cardH / 2), press: Math.max(0, card.press.x) };
+  const pillW = Math.min(220, W - 120);
+  if (pillW <= 0) return [rect]; // Only the draggable card fits.
   return [
-    { kind: 'rect', x: card.x.x, y: card.y.x, w: cardW, h: cardH, r: card.r, press: Math.max(0, card.press.x) },
-    { kind: 'capsule', x: W / 2 - 34, y: H - 48, w: Math.min(220, W - 120), h: 58 },
-    { kind: 'circle', x: W / 2 + Math.min(220, W - 120) / 2 + 12, y: H - 48, w: 58 },
+    rect,
+    { kind: 'capsule', x: W / 2 - 34, y: H - 48, w: pillW, h: 58 },
+    { kind: 'circle', x: W / 2 + pillW / 2 + 12, y: H - 48, w: 58 },
   ];
 }
 
@@ -110,7 +115,7 @@ let drag = null;
 const sd = (px, py, hx, hy, r) => { const qx = Math.abs(px) - hx + r, qy = Math.abs(py) - hy + r; return Math.hypot(Math.max(qx, 0), Math.max(qy, 0)) + Math.min(Math.max(qx, qy), 0) - r; };
 canvas.addEventListener('pointerdown', e => {
   const r = canvas.getBoundingClientRect(), x = e.clientX - r.left, y = e.clientY - r.top, s = shapes()[0];
-  if (sd(x - s.x, y - s.y, s.w / 2, s.h / 2, s.r) > 4) return;
+  if (!s || sd(x - s.x, y - s.y, s.w / 2, s.h / 2, s.r) > 4) return;
   drag = { id: e.pointerId, dx: card.x.t - x, dy: card.y.t - y };
   card.press.t = 1; canvas.setPointerCapture(e.pointerId); wake();
 });
