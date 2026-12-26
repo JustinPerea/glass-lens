@@ -53,6 +53,8 @@ await glass.setSource(video);
 
 ### React
 
+Set the width and height of `GlassCanvas` in CSS or with the `style` prop to prevent it from growing continuously on high-density screens.
+
 ```jsx
 import { GlassCanvas } from 'glass-lens/react';
 
@@ -89,7 +91,7 @@ Throws an `Error` with `code: 'ERR_NO_WEBGL2'` when the browser has no WebGL2. C
 | `width`, `height` | the canvas's layout box | CSS size in px. When given, the canvas's `style.width/height` are set to match |
 | `dpr` | `min(devicePixelRatio, 2)` | Device px per CSS px. The backing size is `round(width × dpr)` by `round(height × dpr)` |
 
-A canvas without a CSS size keeps its starting size on high-density screens, so give it a CSS size to make it responsive.
+The canvas needs a CSS size because it can keep growing on high-density screens without one.
 
 Returns an object with:
 

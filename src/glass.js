@@ -77,7 +77,7 @@ export function createGlass(canvas, options = {}) {
 
   // ---- State (lab: these were page globals; here they belong to one renderer) ----
   const params = Object.assign({}, PRESETS[0].p);
-  let W = 1, H = 1, dpr = 1, dprOpt = options.dpr;
+  let W = 1, H = 1, dpr = 1, sizeOpt = { w: options.width, h: options.height }, dprOpt = options.dpr;
   // lab: the camera is fixed at zoom 1, centred. The lab's zoom terms are kept in the packing.
   const cam = { z: { x: 1 }, x: { x: 0.5 }, y: { x: 0.5 } };
   const scroll = { x: 0, y: 0 };   // lab: hands-free scrolling is left out; the offset stays 0
@@ -464,38 +464,20 @@ export function createGlass(canvas, options = {}) {
   }
 
   // ---- Size ----
-  const size = { width: options.width, height: options.height }, pinned = {};
-  const ownsInlineSize = axis => canvas.style[axis] === pinned[axis].applied && !canvas.style.getPropertyPriority(axis);
-  let lastBuffer;
   function resize(width, height) {
-    if (width != null) size.width = width;
-    if (height != null) size.height = height;
-    if (size.width != null) canvas.style.width = Math.max(1, size.width) + 'px';
-    if (size.height != null) canvas.style.height = Math.max(1, size.height) + 'px';
-    const before = (size.width == null || size.height == null) && canvas.getBoundingClientRect();
-    W = Math.max(1, size.width ?? before.width); H = Math.max(1, size.height ?? before.height);
+    if (width != null) sizeOpt.w = width;
+    if (height != null) sizeOpt.h = height;
+    let w = sizeOpt.w, h = sizeOpt.h;
+    if (w == null || h == null) {
+      const r = canvas.getBoundingClientRect();
+      w ??= r.width; h ??= r.height;
+    }
+    W = Math.max(1, w); H = Math.max(1, h);
+    if (sizeOpt.w != null) canvas.style.width = W + 'px';
+    if (sizeOpt.h != null) canvas.style.height = H + 'px';
     dpr = dprOpt ?? Math.min((typeof window !== 'undefined' && window.devicePixelRatio) || 1, 2);
     const cw = Math.round(W * dpr), ch = Math.round(H * dpr);
-    if (cw !== canvas.width || ch !== canvas.height) {
-      const old = { width: canvas.getAttribute('width'), height: canvas.getAttribute('height') };
-      // A resize can run between React writing the attributes and cleanup.
-      for (const [axis, pin] of Object.entries(pinned)) {
-        if (old[axis] !== String(lastBuffer[axis])) pin.attr = old[axis];
-      }
-      canvas.width = cw; canvas.height = ch;
-      lastBuffer = { width: cw, height: ch };
-      // Only hold an automatic dimension if the buffer write changed its layout.
-      const after = before && canvas.getBoundingClientRect();
-      if (before) for (const axis of ['width', 'height']) {
-        if (size[axis] != null || Math.abs(after[axis] - before[axis]) <= 1) continue;
-        const pin = pinned[axis] ??= { attr: old[axis] };
-        if (!ownsInlineSize(axis)) {
-          pin.value = canvas.style[axis]; pin.priority = canvas.style.getPropertyPriority(axis);
-        }
-        canvas.style[axis] = before[axis] + 'px';
-        pin.applied = canvas.style[axis];
-      }
-    }
+    if (cw !== canvas.width || ch !== canvas.height) { canvas.width = cw; canvas.height = ch; }
     cam.x.x = W / 2; cam.y.x = H / 2;
     sceneStale = true;
     buildLum(); measureTones();
@@ -538,13 +520,6 @@ export function createGlass(canvas, options = {}) {
     canvas.removeEventListener('webglcontextlost', onLost);
     canvas.removeEventListener('webglcontextrestored', onRestored);
     freeGL();
-    // Undo only our own sizes. React may have written new attributes before cleanup.
-    for (const [axis, { value, priority, attr }] of Object.entries(pinned)) {
-      if (ownsInlineSize(axis)) canvas.style.setProperty(axis, value, priority);
-      if (canvas.getAttribute(axis) !== String(lastBuffer[axis])) continue;
-      if (attr == null) canvas.removeAttribute(axis);
-      else canvas.setAttribute(axis, attr);
-    }
     // The context itself is left alive: getContext returns it again for the same canvas,
     // so a new createGlass on this canvas (React StrictMode remounts) works.
     fb = {}; progs = null; quad = null; imgTex = null; img = null; ownImg = null; live = null; shapes = [];

@@ -75,13 +75,13 @@ Guards that ran with each scene: the glass changes 15.6 to 19.9% of the frame ag
 - The lab's exact Type sample in the pixel check: it uses Figtree from Google Fonts, which the check blocks, so the fixture is a separate canvas drawing.
 - Scaled sources over 4096 px other than the live canvas covered below.
 - A shape's `tone` override and `appear` below 1 (both are plain uniform values, but no check sets them).
-- The full React 19 suite. The attribute resize check below also ran on React 17 and 19.
+- The full React 19 suite. The attribute redraw check below also ran on React 17 and 19.
 - Performance: no frame timing was measured. A live source rebuilds the scene cache and pyramid on every render, as in the lab.
 - React Native and Expo (the README lists routes, untried). expo-gl facts in the README come from Expo's GLView docs (docs.expo.dev/versions/latest/sdk/gl-view, read 2026-11-27).
 
 ## Sizes and sources
 
-- `resize()` measures the canvas before and after changing the drawing buffer. If an automatic dimension changes by more than one CSS pixel, the renderer holds it at its earlier size. Otherwise the page keeps control. Before another resize overwrites a page edit, the renderer remembers the new attribute or inline size and any CSS priority. This includes a resize between React updating the canvas and cleaning up the old renderer. `destroy()` restores each inline size or canvas attribute only if it still matches the renderer’s last write.
+- A canvas without a CSS size can keep growing on high-density screens, and this known issue remains open.
 - When React writes a width or height attribute, the wrapper resizes the drawing buffer and redraws the still frame. It leaves inline styles alone, including a size set through the ref. When the pixel ratio changes, prop effects use only the current renderer and ignore cancelled source loads.
 - Live images use the same decode and error checks as still images, including images from another window. A later source or clear wins over a pending decode.
 - Scaled live frames and the brightness grid use the 2D copy operation so transparent pixels replace the previous frame. Both scaled dimensions stay at least one pixel, even for an 8193 × 1 or 1 × 8193 source.
