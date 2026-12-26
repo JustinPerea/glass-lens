@@ -297,6 +297,11 @@ export function createGlass(canvas, options = {}) {
     }
   }
 
+  // Width and height attributes can be set before the image has pixels.
+  function imageNotReady(el) {
+    return el.localName === 'img' && (!el.complete || !el.naturalWidth || !el.naturalHeight);
+  }
+
   // Reused canvases must replace the whole frame, including transparent pixels.
   function copyFrame(cx, source) {
     cx.clearRect(0, 0, cx.canvas.width, cx.canvas.height);
@@ -307,7 +312,7 @@ export function createGlass(canvas, options = {}) {
   // The whole image is kept as a small grid of linear luminance. Lookups map world
   // points through the cover fit and the scroll offset (mirrored, like the texture).
   function buildLum() {
-    if (!img || !imgW || !imgH) return;
+    if (!img || !imgW || !imgH || imageNotReady(img)) return;
     lumCanvas ||= document.createElement('canvas');
     const k = 160 / Math.max(imgW, imgH), lw = Math.max(1, Math.round(imgW * k)), lh = Math.max(1, Math.round(imgH * k));
     if (lumCanvas.width !== lw || lumCanvas.height !== lh) { lumCanvas.width = lw; lumCanvas.height = lh; }
@@ -379,8 +384,7 @@ export function createGlass(canvas, options = {}) {
   let liveScale = null;
   function uploadLive() {
     const el = live.el;
-    // Width and height attributes can be set before the image has pixels.
-    if (el.localName === 'img' && (!el.complete || !el.naturalWidth || !el.naturalHeight)) {
+    if (imageNotReady(el)) {
       lumAt = -Infinity; // Sample the first drawable frame even if the size is unchanged.
       return false;
     }

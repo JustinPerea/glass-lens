@@ -306,6 +306,34 @@ try {
     Math.abs(gray.after.lum - 0.184) < 0.01, 'brightness ' + gray.after.lum.toFixed(3));
   check('an already broken 4097 × 1 live image rejects its promise', failure === 'rejected', failure);
 
+  // Guard for main's brightness when the same live image changes URL during a resize.
+  const resized = await page.evaluate(async () => {
+    const { createGlass } = await import('/src/index.js');
+    const g = createGlass(document.createElement('canvas'), { width: 100, height: 50, dpr: 1,
+      material: 'frosted', shapes: [{ kind: 'circle', x: 50, y: 25, w: 32 }] });
+    const ctx = document.createElement('canvas').getContext('2d'), image = new Image();
+    ctx.canvas.width = 100; ctx.canvas.height = 50;
+    ctx.fillStyle = 'white'; ctx.fillRect(0, 0, 100, 50);
+    image.src = ctx.canvas.toDataURL(); await image.decode();
+    await g.setSource(image, { live: true });
+    g.render();
+
+    ctx.fillStyle = 'black'; ctx.fillRect(0, 0, 100, 50);
+    image.src = URL.createObjectURL(await new Promise(resolve => ctx.canvas.toBlob(resolve)));
+    await Promise.resolve(); // Apply the new src before the blob finishes loading.
+    g.resize(110, 50);
+    const drawn = !image.complete && g.render();
+    const gl = g.canvas.getContext('webgl2'), pixel = new Uint8Array(4);
+    gl.readPixels(50, 25, 1, 1, gl.RGBA, gl.UNSIGNED_BYTE, pixel);
+    const result = { drawn, width: g.canvas.width, lum: g.info.meanLum, rgb: Array.from(pixel.slice(0, 3)) };
+    await image.decode(); URL.revokeObjectURL(image.src);
+    g.destroy();
+    return result;
+  });
+  check('resizing while a live image changes src keeps the frosted circle white',
+    resized.drawn && resized.width === 110 && resized.lum > 0.99 && resized.rgb.every(v => v > 250),
+    `brightness ${resized.lum}, RGB ${resized.rgb}`);
+
   const snapshot = await page.evaluate(async () => {
     const { createGlass } = await import('/src/index.js');
     const g = createGlass(document.createElement('canvas'), { width: 64, height: 32 });
