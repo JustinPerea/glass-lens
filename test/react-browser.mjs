@@ -38,7 +38,7 @@ try {
     const src = drawFixture(800, 500), ref = createRef(), errs = [];
     const shapes1 = [{ kind: 'rect', x: 300, y: 200, w: 260, h: 160, r: 30 }];
     const root = window.ReactDOM.createRoot(document.getElementById('root'));
-    const draw = (shapes, material) => root.render(h(StrictMode, null, h(GlassCanvas, { ref, source: src, shapes, material, style: { width: 600, height: 400, display: 'block' }, onError: e => errs.push(String(e)) })));
+    const draw = (shapes, material, source = src, dpr) => root.render(h(StrictMode, null, h(GlassCanvas, { ref, source, dpr, shapes, material, style: { width: 600, height: 400, display: 'block' }, onError: e => errs.push(String(e)) })));
     const wait = ms => new Promise(r => setTimeout(r, ms));
     const sig = () => { const g = ref.current; g.render(); const c = g.canvas, gl = c.getContext('webgl2'); const p = new Uint8Array(4 * 400); gl.readPixels(300, c.height - 400, 400, 1, gl.RGBA, gl.UNSIGNED_BYTE, p); return Array.from(p).join(); };
     draw(shapes1, 'apple'); await wait(300);
@@ -48,8 +48,13 @@ try {
     draw([{ kind: 'circle', x: 200, y: 200, w: 120 }], 'prism'); await wait(200);
     const s2 = sig(), mat = ref.current.getMaterial().dispersion;
     const blob = await ref.current.toBlob();
+    const old = ref.current;
+    draw(shapes1, 'apple', drawFixture(320, 240), 1);
+    await wait(300);
+    const updated = old.info.destroyed && ref.current.info.dpr === 1 &&
+      ref.current.info.source?.join() === '320,240' && ref.current.render();
     root.unmount(); await wait(50);
-    return { canvases, info1, changed: s1 !== s2, mat, png: blob.type, errs, after: ref.current };
+    return { canvases, info1, changed: s1 !== s2, mat, png: blob.type, updated, errs, after: ref.current };
   });
   const sizes = await page.evaluate(async () => {
     const { GlassCanvas } = await import('/src/react.js');
@@ -94,6 +99,7 @@ try {
   check('ref is the glass instance with a source and one shape', !!r.info1 && r.info1.source && r.info1.tones.length === 1, r.info1 && `canvas ${r.info1.canvas.join('×')}`);
   check('new shapes and material props redraw', r.changed && r.mat === 0.85);
   check('toBlob through the ref', r.png === 'image/png');
+  check('changing DPR and source together draws without reporting an error', r.updated && !r.errs.length, r.errs.join(' | '));
   check('unmount clears the ref', r.after === null);
   check('no errors', !r.errs.length && !errors.length, [...r.errs, ...errors].join(' | '));
 } finally {
