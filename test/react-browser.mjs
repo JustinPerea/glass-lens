@@ -77,6 +77,7 @@ try {
     root.unmount(); sheet.remove(); host.style.width = '';
     return result;
   });
+  // Guard for main's preservation of caller-supplied CSS priority.
   check('a React width attribute change preserves the explicit CSS width and priority',
     priority === '160,80,important', priority);
 

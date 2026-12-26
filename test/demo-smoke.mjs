@@ -176,6 +176,7 @@ try {
     const where = iframe ? 'iframe' : 'page';
     check(`a loading live image from the ${where} is drawable when setSource resolves`, images.loading && images.ready);
     check(`a broken live image from the ${where} rejects`, images.rejected);
+    // Guard for main's handling of a clear during image loading.
     check(`clearing a pending live image from the ${where} wins`, images.cleared);
   }
   const snapshot = await page.evaluate(async () => {
@@ -189,6 +190,7 @@ try {
     g.destroy();
     return still;
   });
+  // Guard for main's handling of reused options.
   check('reusing the options object cannot turn a still canvas live', snapshot);
 
   const circle = await page.evaluate(async () => {
@@ -209,8 +211,9 @@ try {
     g.destroy();
     return { tone, rgb };
   });
+  // Guard for main's dark tone, allowing small differences between renderers.
   check('a frosted circle over the live fixture starts dark',
-    circle.tone === 1 && circle.rgb.join() === '68,74,77', 'RGB ' + circle.rgb.join(', '));
+    circle.tone === 1 && [68, 74, 77].every((v, i) => Math.abs(circle.rgb[i] - v) <= 2), 'RGB ' + circle.rgb.join(', '));
 
   const scaled = await page.evaluate(async () => {
     const { createGlass } = await import('/src/index.js');
@@ -299,6 +302,7 @@ try {
   await requested;
   await responsive.setViewport({ width: 800, height: 400, deviceScaleFactor: 1 });
   const { red, rejected } = await replacement;
+  // Guard for main's rendering of a valid replacement.
   check('a live image draws its replacement when srcset changes during decode', red);
   check('a broken srcset replacement rejects once it has finished loading', rejected);
   await responsive.close();
