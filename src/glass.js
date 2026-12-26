@@ -86,13 +86,20 @@ function canvasLayout(canvas) {
   axes.forEach(remember);
   function changed(records) {
     if (!records.length) return;
-    for (const record of records) remember(record.attributeName);
+    const dimensions = records.filter(r => axes.includes(r.attributeName));
+    if (!dimensions.length) {
+      // A change to the page's styles can change the automatic minimum
+      // without changing the box while our previous hint is active.
+      if (measured && hints) updateFlex();
+      return;
+    }
+    for (const record of dimensions) remember(record.attributeName);
     // Expose the new natural box to ResizeObserver even before resize() runs.
     measured = null;
     restore();
   }
   const observer = new MutationObserver(changed);
-  observer.observe(canvas, { attributes: true, attributeFilter: axes });
+  observer.observe(canvas, { attributes: true, attributeFilter: [...axes, 'style', 'class'] });
 
   if (hints) canvas.dataset.glassLensSize = id;
 
@@ -111,41 +118,83 @@ function canvasLayout(canvas) {
     observer.takeRecords();
   }
 
+  // Size containment drops a flex item's automatic minimum. A canvas at
+  // that minimum cannot shrink further. Keep the page's own flex rules,
+  // including explicit minimum sizes and scrollable overflow.
+  function updateFlex(box) {
+    hints.flexShrink = hints.minWidth = hints.minHeight = '';
+    const parent = canvas.parentElement && getComputedStyle(canvas.parentElement);
+    if (!parent?.display.endsWith('flex')) return;
+    if (box) {
+      // An existing style element can change a flex minimum without
+      // touching the canvas. Observe its text while this renderer is alive.
+      for (const { ownerNode } of scope.styleSheets) {
+        if (ownerNode?.localName === 'style' && !ownerNode.dataset.glassLensSize) {
+          observer.observe(ownerNode, { childList: true, characterData: true, subtree: true });
+        }
+      }
+    }
+    const css = getComputedStyle(canvas);
+    const column = parent.flexDirection.startsWith('column');
+    const limit = column ? css.minHeight : css.minWidth;
+    if (limit !== 'auto' || !['visible', 'clip'].includes(css.overflow)) return;
+    if (box) {
+      // With the original attributes in place, a definite cross size
+      // can reduce the minimum through the canvas's natural ratio.
+      const { width, height } = canvas;
+      const main = column ? box.height : box.width;
+      const minimum = column ? Math.min(height, box.width * height / width)
+                             : Math.min(width, box.height * width / height);
+      if (Math.round(main) > Math.round(minimum)) return;
+    }
+    hints.flexShrink = '0';
+  }
+
+  function matches() {
+    const box = canvas.getBoundingClientRect();
+    return box.width === measured.width && box.height === measured.height;
+  }
+
   function measure() {
     changed(observer.takeRecords());
-    const box = canvas.getBoundingClientRect();
-    const css = getComputedStyle(canvas);
-    if (box.width === measured?.width && box.height === measured?.height &&
-        css.containerType === 'size' && css.aspectRatio !== 'auto') return measured;
-    // Let the browser resolve percentages, max-width and aspect-ratio using
-    // the original attributes. Avoid resetting a still frame on unchanged sizes.
+    if (measured && matches()) return measured;
+    // Resolve the page's dimensions with the original attributes. Rewriting
+    // them on unchanged sizes would clear a still frame.
     restore();
     measured = canvas.getBoundingClientRect();
     if (hints) {
       const { width, height } = canvas;
       hints.containerType = 'size';
       hints.containIntrinsicSize = `${width}px ${height}px`;
-      hints.aspectRatio = `auto ${width} / ${height}`;
+      hints.aspectRatio = `${width} / ${height}`;
+      updateFlex(measured);
     }
     return measured;
   }
 
   function afterResize() {
     observer.takeRecords(); // Ignore only the renderer's own buffer writes.
-    if (!measured) return;
-    // If containment was blocked, try a size hint in the same layer first.
-    // Pin only axes still feeding buffer changes back into ResizeObserver.
-    const box = canvas.getBoundingClientRect();
-    if (box.width === measured.width && box.height === measured.height) return;
+    if (!measured || matches()) return;
     if (hints) {
+      if (hints.flexShrink) {
+        hints.flexShrink = '';
+        if (matches()) return;
+      }
+      // If the page sets flex-shrink, restore the missing minimum on
+      // just the affected axis. Leave room for a growing flex item.
+      const box = canvas.getBoundingClientRect();
+      if (box.width < measured.width) hints.minWidth = measured.width + 'px';
+      if (box.height < measured.height) hints.minHeight = measured.height + 'px';
+      if (matches()) return;
       for (const axis of axes) hints[axis] = measured[axis] + 'px';
     }
+    // If page rules block containment, isolate only axes still feeding back.
     for (const axis of axes) {
       if (canvas.getBoundingClientRect()[axis] === measured[axis]) continue;
       pinned[axis] = [canvas.style[axis], canvas.style.getPropertyPriority(axis)];
       canvas.style.setProperty(axis, measured[axis] + 'px', 'important');
     }
-    measured = null; // Recheck with the page styles alone on the next resize.
+    measured = null;
   }
 
   function destroy() {

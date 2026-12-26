@@ -117,6 +117,40 @@ try {
     [independent.initial, independent.resized].every(pair => pair.join('|') === '100,70,200,140|160,80,320,160') &&
     independent.alone === '160,80,320,160' && independent.clean, JSON.stringify(independent));
 
+  const flex = await page.evaluate(async () => {
+    const { GlassCanvas } = await import('/src/react.js');
+    const host = document.getElementById('root'), root = ReactDOM.createRoot(host), ref = React.createRef();
+    const control = document.body.appendChild(document.createElement('div'));
+    const plain = control.appendChild(document.createElement('canvas'));
+    const css = document.head.appendChild(document.createElement('style'));
+    const shrink = '@layer app { canvas { min-width: 0 } }';
+    const mismatches = [];
+    for (const dpr of [1, 2]) {
+      host.style.cssText = control.style.cssText = 'display:flex;width:200px';
+      async function size(width, style) {
+        plain.style.cssText = '';
+        Object.assign(plain.style, style);
+        ReactDOM.flushSync(() => root.render(React.createElement(GlassCanvas, { ref, dpr, style })));
+        host.style.width = control.style.width = width + 'px';
+        await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+        const { canvas: c, info } = ref.current;
+        const w = plain.clientWidth, h = plain.clientHeight;
+        const actual = [c.clientWidth, c.clientHeight, info.width, info.height, c.width, c.height];
+        if (actual.join() !== [w, h, w, h, w * dpr, h * dpr].join()) mismatches.push({ dpr, width, style, rule: css.textContent, w, h, actual });
+      }
+      // Also mount with an explicit minimum and remove it after mounting.
+      if (dpr === 2) { css.textContent = shrink; await size(200); css.textContent = ''; }
+      await size(200); await size(400); await size(180);
+      await size(180, { width: '100%' }); await size(180);
+      await size(180, { minWidth: 0 }); await size(180);
+      css.textContent = shrink; await size(180);
+      css.textContent = ''; await size(180);
+    }
+    root.unmount(); host.style.cssText = ''; control.remove(); css.remove();
+    return mismatches;
+  });
+  check('a flex row keeps the natural proportions and renderer size at DPR 1 and 2', !flex.length, flex.length ? JSON.stringify(flex) : '');
+
   const still = await page.evaluateHandle(async () => {
     const { GlassCanvas } = await import('/src/react.js');
     const root = ReactDOM.createRoot(document.getElementById('root'));
