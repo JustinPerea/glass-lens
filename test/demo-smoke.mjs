@@ -174,6 +174,19 @@ try {
     check(`a broken live image from the ${where} rejects`, images.rejected);
     check(`clearing a pending live image from the ${where} wins`, images.cleared);
   }
+  const snapshot = await page.evaluate(async () => {
+    const { createGlass } = await import('/src/index.js');
+    const g = createGlass(document.createElement('canvas'), { width: 64, height: 32 });
+    const src = document.createElement('canvas'), options = { live: false };
+    const pending = g.setSource(src, options);
+    options.live = true;
+    await pending;
+    const still = !g.info.live && g.render();
+    g.destroy();
+    return still;
+  });
+  check('reusing the options object cannot turn a still canvas live', snapshot);
+
   const circle = await page.evaluate(async () => {
     const { createGlass } = await import('/src/index.js');
     const { drawFixture } = await import('/test/fixture.js');

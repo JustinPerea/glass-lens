@@ -83,6 +83,7 @@ Guards that ran with each scene: the glass changes 15.6 to 19.9% of the frame ag
 
 - A canvas without a CSS size can keep growing on high-density screens, and this known issue remains open.
 - When React writes a width or height attribute, the wrapper resizes the drawing buffer and redraws the still frame. It leaves inline styles alone, including a size set through the ref. When the pixel ratio changes, prop effects use only the current renderer and ignore cancelled source loads.
+- `setSource()` reads `live` at call time so reusing the options object cannot change a pending source.
 - Live images use the same decode and error checks as still images, including images from another window. A later source or clear wins over a pending decode.
 - Scaled live frames and the brightness grid clear the previous frame before drawing with the original smoothing settings. This keeps transparent pixels clear and preserves the first frame’s brightness. Both scaled dimensions stay at least one pixel, even for an 8193 × 1 or 1 × 8193 source.
 - After a stage resize, the demo brings the card and its spring target inside the new bounds. It omits the capsule when there is no room for it.

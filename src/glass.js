@@ -412,19 +412,20 @@ export function createGlass(canvas, options = {}) {
     const gen = ++srcGen;
     if (src == null) { img = null; live = null; imgTex && gl.deleteTexture(imgTex); imgTex = null; imgTexW = imgTexH = 0; lumLin = null; return Promise.resolve(); }
     const isVideo = typeof HTMLVideoElement !== 'undefined' && src instanceof HTMLVideoElement;
+    const asLive = isVideo || opts.live;
     // An image from another window has a different HTMLImageElement constructor.
     const isImg = src.localName === 'img';
     function useLive() {
       live = { el: src, video: isVideo, lastT: -1 }; lumAt = 0;
       if (!isVideo) uploadLive();
     }
-    if (isVideo || (opts.live && !isImg)) { useLive(); return Promise.resolve(); }
+    if (asLive && !isImg) { useLive(); return Promise.resolve(); }
     const ready = isImg && !(src.complete && src.naturalWidth) ? src.decode() : Promise.resolve();
     return ready.then(() => {
       if (gen !== srcGen || destroyed) return;                 // a later source wins
       const [w, h] = sizeOf(src);
       if (!w || !h) throw new Error('glass-lens: the source has no pixels yet (an image that failed to load, or a zero-size canvas)');
-      if (opts.live) useLive();
+      if (asLive) useLive();
       else useSource(src);
     });
   }
