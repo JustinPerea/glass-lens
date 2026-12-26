@@ -185,6 +185,18 @@ try {
   });
   check('destroy restores the previous inline sizes and priority', restored);
 
+  const reheld = await page.evaluate(async () => {
+    const { createGlass } = await import('/src/index.js');
+    const c = document.body.appendChild(document.createElement('canvas'));
+    const g = createGlass(c, { dpr: 2 });
+    for (const axis of ['width', 'height']) c.style.setProperty(axis, 'auto', 'important');
+    g.resize();
+    g.destroy();
+    c.remove();
+    return ['width', 'height'].every(axis => c.style[axis] === 'auto' && c.style.getPropertyPriority(axis) === 'important');
+  });
+  check('destroy restores both auto !important sizes after holding them again', reheld);
+
   await page.setViewport({ width: 700, height: 700, deviceScaleFactor: 2 });
   const layouts = await page.evaluateHandle(async () => {
     const { GlassCanvas } = await import('/src/react.js');

@@ -465,6 +465,7 @@ export function createGlass(canvas, options = {}) {
 
   // ---- Size ----
   const size = { width: options.width, height: options.height }, pinned = {};
+  const ownsInlineSize = axis => canvas.style[axis] === pinned[axis].applied && !canvas.style.getPropertyPriority(axis);
   let lastBuffer;
   function resize(width, height) {
     if (width != null) size.width = width;
@@ -487,9 +488,12 @@ export function createGlass(canvas, options = {}) {
       const after = before && canvas.getBoundingClientRect();
       if (before) for (const axis of ['width', 'height']) {
         if (size[axis] != null || Math.abs(after[axis] - before[axis]) <= 1) continue;
-        pinned[axis] ??= { value: canvas.style[axis], priority: canvas.style.getPropertyPriority(axis), attr: old[axis] };
+        const pin = pinned[axis] ??= { attr: old[axis] };
+        if (!ownsInlineSize(axis)) {
+          pin.value = canvas.style[axis]; pin.priority = canvas.style.getPropertyPriority(axis);
+        }
         canvas.style[axis] = before[axis] + 'px';
-        pinned[axis].applied = canvas.style[axis];
+        pin.applied = canvas.style[axis];
       }
     }
     cam.x.x = W / 2; cam.y.x = H / 2;
@@ -535,10 +539,8 @@ export function createGlass(canvas, options = {}) {
     canvas.removeEventListener('webglcontextrestored', onRestored);
     freeGL();
     // Undo only our own sizes. React may have written new attributes before cleanup.
-    for (const [axis, { value, priority, attr, applied }] of Object.entries(pinned)) {
-      if (canvas.style[axis] === applied && !canvas.style.getPropertyPriority(axis)) {
-        canvas.style.setProperty(axis, value, priority);
-      }
+    for (const [axis, { value, priority, attr }] of Object.entries(pinned)) {
+      if (ownsInlineSize(axis)) canvas.style.setProperty(axis, value, priority);
       if (canvas.getAttribute(axis) !== String(lastBuffer[axis])) continue;
       if (attr == null) canvas.removeAttribute(axis);
       else canvas.setAttribute(axis, attr);
