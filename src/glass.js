@@ -65,11 +65,17 @@ function canvasLayout(canvas) {
   const axes = ['width', 'height'];
   const attrs = {}, pinned = {};
   const root = canvas.getRootNode();
-  const scope = root.host ? root : canvas.ownerDocument;
-  const view = canvas.ownerDocument.defaultView;
-  const sheet = view && scope.adoptedStyleSheets && new view.CSSStyleSheet();
-  const marker = canvas.dataset.glassLensSize;
+  // Layers take precedence in declaration order. Adopted sheets come after
+  // the page's layers, even with a zero-specificity selector.
   const id = ++nextCanvas;
+  const style = canvas.ownerDocument.createElement('style');
+  style.textContent = `@layer { :where(canvas[data-glass-lens-size="${id}"]) {} }`;
+  (root.host ? root : canvas.ownerDocument.head)?.prepend(style);
+  // The page can insert other rules at index zero. Keep a reference to
+  // our own declaration and leave the rest of the sheet active.
+  const sheet = style.sheet, layer = sheet?.cssRules[0];
+  const hints = layer?.cssRules?.[0]?.style;
+  const marker = canvas.dataset.glassLensSize;
   let measured;
 
   function remember(axis) { attrs[axis] = canvas.getAttribute(axis); }
@@ -79,18 +85,15 @@ function canvasLayout(canvas) {
     for (const record of records) remember(record.attributeName);
     // Expose the new natural box to ResizeObserver even before resize() runs.
     measured = null;
-    if (sheet) sheet.disabled = true;
     restore();
   }
   const observer = new MutationObserver(changed);
   observer.observe(canvas, { attributes: true, attributeFilter: axes });
 
-  if (sheet) {
-    canvas.dataset.glassLensSize = id;
-    scope.adoptedStyleSheets = [...scope.adoptedStyleSheets, sheet];
-  }
+  if (hints) canvas.dataset.glassLensSize = id;
 
   function restore() {
+    if (hints) hints.cssText = '';
     for (const axis of axes) {
       if (pinned[axis]) {
         const [value, priority] = pinned[axis];
@@ -112,19 +115,13 @@ function canvasLayout(canvas) {
         css.containerType === 'size' && css.aspectRatio !== 'auto') return measured;
     // Let the browser resolve percentages, max-width and aspect-ratio using
     // the original attributes. Avoid resetting a still frame on unchanged sizes.
-    if (sheet) sheet.disabled = true;
     restore();
     measured = canvas.getBoundingClientRect();
-    if (sheet) {
+    if (hints) {
       const { width, height } = canvas;
-      sheet.replaceSync(`@layer {
-        :where(canvas[data-glass-lens-size="${id}"]) {
-          container-type: size;
-          contain-intrinsic-size: ${width}px ${height}px;
-          aspect-ratio: auto ${width} / ${height};
-        }
-      }`);
-      sheet.disabled = false;
+      hints.containerType = 'size';
+      hints.containIntrinsicSize = `${width}px ${height}px`;
+      hints.aspectRatio = `auto ${width} / ${height}`;
     }
     return measured;
   }
@@ -136,9 +133,8 @@ function canvasLayout(canvas) {
     // Pin only axes still feeding buffer changes back into ResizeObserver.
     const box = canvas.getBoundingClientRect();
     if (box.width === measured.width && box.height === measured.height) return;
-    const rule = sheet?.cssRules[0]?.cssRules[0];
-    if (rule) {
-      for (const axis of axes) rule.style[axis] = measured[axis] + 'px';
+    if (hints) {
+      for (const axis of axes) hints[axis] = measured[axis] + 'px';
     }
     for (const axis of axes) {
       if (canvas.getBoundingClientRect()[axis] === measured[axis]) continue;
@@ -151,12 +147,14 @@ function canvasLayout(canvas) {
   function destroy() {
     changed(observer.takeRecords());
     observer.disconnect();
-    if (sheet) {
-      scope.adoptedStyleSheets = scope.adoptedStyleSheets.filter(s => s !== sheet);
+    restore();
+    if (hints) {
       if (marker == null) delete canvas.dataset.glassLensSize;
       else canvas.dataset.glassLensSize = marker;
+      const index = Array.from(sheet.cssRules).indexOf(layer);
+      if (index >= 0) sheet.deleteRule(index);
     }
-    restore();
+    if (!sheet?.cssRules.length) style.remove();
   }
   return { measure, afterResize, destroy };
 }

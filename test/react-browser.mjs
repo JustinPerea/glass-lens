@@ -59,18 +59,39 @@ try {
   const failedInit = await page.evaluate(async () => {
     const { createGlass } = await import('/src/index.js');
     const c = document.body.appendChild(document.createElement('canvas'));
-    const sheets = [...document.adoptedStyleSheets], original = c.outerHTML;
+    const styles = () => [...document.styleSheets, ...document.adoptedStyleSheets];
+    const sheets = styles(), original = c.outerHTML;
     const messages = [];
     for (const options of [{ material: 'no-such-preset' }, { shapes: [{}] }]) {
       try { createGlass(c, { dpr: 2, ...options }); }
       catch (e) { messages.push(e.message); }
     }
-    const clean = c.outerHTML === original && sheets.length === document.adoptedStyleSheets.length &&
-      sheets.every((s, i) => s === document.adoptedStyleSheets[i]);
+    const after = styles();
+    const clean = c.outerHTML === original && sheets.length === after.length && sheets.every((s, i) => s === after[i]);
     c.remove();
     return { messages, clean };
   });
   check('a failed renderer leaves no sizing styles or attributes', failedInit.clean && failedInit.messages.length === 2 && /unknown preset/.test(failedInit.messages[0]));
+
+  const responsive = await page.evaluate(async () => {
+    const { GlassCanvas } = await import('/src/react.js');
+    const css = document.head.appendChild(document.createElement('style'));
+    css.textContent = '@layer app { #root canvas { width:100%; aspect-ratio:1 } }';
+    const host = document.getElementById('root'), root = ReactDOM.createRoot(host), ref = React.createRef();
+    host.style.width = '200px';
+    ReactDOM.flushSync(() => root.render(React.createElement(GlassCanvas, { ref, dpr: 2 })));
+    async function size(width) {
+      host.style.width = width + 'px';
+      await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+      const { canvas: c, info } = ref.current;
+      return [c.clientWidth, c.clientHeight, info.width, info.height, c.width, c.height].join();
+    }
+    const sizes = [await size(200), await size(400), await size(160)];
+    root.unmount(); host.style.width = ''; css.remove();
+    return sizes;
+  });
+  check('layered CSS keeps a square canvas responsive to its parent',
+    [200, 400, 160].every((w, i) => responsive[i] === [w, w, w, w, 2 * w, 2 * w].join()), responsive.join(' -> '));
 
   const still = await page.evaluateHandle(async () => {
     const { GlassCanvas } = await import('/src/react.js');
