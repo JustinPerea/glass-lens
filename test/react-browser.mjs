@@ -56,6 +56,44 @@ try {
     root.unmount(); await wait(50);
     return { canvases, info1, changed: s1 !== s2, mat, png: blob.type, updated, errs, after: ref.current };
   });
+  const still = await page.evaluateHandle(async () => {
+    const { GlassCanvas } = await import('/src/react.js');
+    const root = ReactDOM.createRoot(document.getElementById('root'));
+    const source = document.createElement('canvas'), ctx = source.getContext('2d');
+    ctx.fillStyle = 'red'; ctx.fillRect(0, 0, source.width, source.height);
+    const ref = React.createRef();
+    async function show(width) {
+      ReactDOM.flushSync(() => root.render(React.createElement(React.StrictMode, null,
+        React.createElement(GlassCanvas, { ref, source, width, height: width / 2, dpr: 2, style: { maxWidth: 180 } }))));
+      await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+      const c = ref.current.canvas;
+      return [c.clientWidth, c.clientHeight, c.width, c.height].join();
+    }
+    return { show, unmount: () => root.unmount() };
+  });
+  // Inspect the displayed frame. Calling render() here would conceal a cleared canvas.
+  async function stillRed() {
+    const shot = await page.screenshot({ clip: { x: 20, y: 20, width: 2, height: 2 }, encoding: 'base64' });
+    return page.evaluate(async png => {
+      const img = new Image();
+      img.src = 'data:image/png;base64,' + png; await img.decode();
+      const ctx = document.createElement('canvas').getContext('2d');
+      ctx.drawImage(img, 0, 0);
+      const [red, green] = ctx.getImageData(0, 0, 1, 1).data;
+      return red > 200 && green < 40;
+    }, shot);
+  }
+  const show = width => still.evaluate((s, w) => s.show(w), width);
+  const first = await show(100), second = await show(160);
+  check('React attributes resize the layout and buffer under max-width',
+    first === '100,50,200,100' && second === '160,80,320,160', first + ' -> ' + second);
+  check('the still image remains visible after an attribute update', await stillRed());
+  const capped = await show(320), sameBox = await show(300);
+  check('a new width equal to the previous buffer width still updates layout', capped === '180,90,360,180', capped);
+  check('an attribute change redraws even when max-width keeps the box fixed', sameBox === capped && await stillRed(), sameBox);
+  await still.evaluate(s => s.unmount());
+  await still.dispose();
+
   const layout = await page.evaluate(async () => {
     const { createGlass } = await import('/src/index.js');
     const sheet = document.head.appendChild(document.createElement('style'));
@@ -84,14 +122,24 @@ try {
     const paint = measure('paint', 'paint'), removed = measure('fixed', '');
     const normal = measure('normal', 'normal');
     const shown = measure('hidden', 'square');
+    const c = document.body.appendChild(document.createElement('canvas'));
+    const g = createGlass(c, { dpr: 2 });
+    c.width = 180;
+    await new Promise(resolve => requestAnimationFrame(resolve));
+    const natural = [c.clientWidth, c.clientHeight].join();
+    g.resize(); g.destroy();
+    const restored = c.width === 180 && !c.hasAttribute('height') && !c.hasAttribute('data-glass-lens-size');
+    c.remove();
     sheet.remove();
-    return { paint, removed, normal, shown };
+    return { paint, removed, normal, shown, natural, restored };
   });
   check('an important paint rule cannot cause growth', layout.paint.size === '300,150,600,300' && layout.paint.contain.includes('paint'), layout.paint.size);
   check('removing CSS dimensions restores the original canvas size', layout.removed.size === '300,150,600,300', layout.removed.size);
   check('the buffer cannot drive layout when size containment is unavailable', layout.normal.size === '300,150,600,300', layout.normal.size);
   check('a stylesheet can give a revealed canvas a new ratio', layout.shown.size === '200,200,400,400', layout.shown.size);
   check('paint containment keeps glass above the overlap', layout.shown.contain.includes('paint') && layout.shown.onTop, layout.shown.contain);
+  check('attribute changes expose the new natural size to observers', layout.natural === '180,150', layout.natural);
+  check('destroy restores the latest attributes and removes sizing hints', layout.restored);
   const sizes = await page.evaluate(async () => {
     const { GlassCanvas } = await import('/src/react.js');
     const root = ReactDOM.createRoot(document.getElementById('root'));

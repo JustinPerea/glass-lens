@@ -75,7 +75,7 @@ Guards that ran with each scene: the glass changes 15.6 to 19.9% of the frame ag
 - The lab's exact Type sample in the pixel check: it uses Figtree from Google Fonts, which the check blocks, so the fixture is a separate canvas drawing.
 - Scaled sources over 4096 px other than the live canvas covered below.
 - A shape's `tone` override and `appear` below 1 (both are plain uniform values, but no check sets them).
-- React 19, and the React wrapper's `ResizeObserver` resizing.
+- The full React 19 suite. The attribute resize check below also ran on React 17 and 19.
 - Performance: no frame timing was measured. A live source rebuilds the scene cache and pyramid on every render, as in the lab.
 - React Native and Expo (the README lists routes, untried). expo-gl facts in the README come from Expo's GLView docs (docs.expo.dev/versions/latest/sdk/gl-view, read 2026-11-27).
 
@@ -92,3 +92,4 @@ Guards that ran with each scene: the glass changes 15.6 to 19.9% of the frame ag
 - When the stage has no room for a positive capsule width, draw only the card. Its insets and hit radius shrink with the available space. Empty stages produce no shapes. This avoids stopping the spring loop on invalid geometry, which the smoke test checks by dragging after widening.
 - Capture the intrinsic size before the first drawing-buffer write, including when CSS initially fixes both axes. Use size containment through container-type so a paint containment rule cannot disable it. The browser test bounds repeated resizes with an important paint rule and removes a fixed CSS size.
 - Put intrinsic size and ratio hints in a low-priority CSS layer scoped to the canvas's document or shadow root. This lets the page override the hints on reveal, without replacing paint containment. Remove the layer and restore attributes on destroy. If a buffer write still changes layout, hold the affected axis at the pre-write size.
+- Track changes to the canvas width and height attributes separately from the renderer's buffer writes. Re-measure with the latest author attributes, then redraw when the React dimensions change even if a CSS limit keeps the box fixed. The browser check reads a screenshot without forcing another render.

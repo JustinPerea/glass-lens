@@ -61,6 +61,13 @@ export const GlassCanvas = forwardRef(function GlassCanvas(props, ref) {
     try { glass.setMaterial(material); glass.render(); } catch (e) { errRef.current?.(e); }
   }, [glass, material]);
 
+  // React writes canvas attributes even if CSS keeps the same box. That clears
+  // the drawing buffer without necessarily firing the ResizeObserver.
+  useEffect(() => {
+    const g = glassRef.current;
+    if (g) { g.resize(); g.render(); }
+  }, [rest.width, rest.height]);
+
   // Moving sources redraw every frame.
   useEffect(() => {
     if (!glass || glass !== glassRef.current || !(live || isVideo(source))) return undefined;
