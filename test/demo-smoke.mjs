@@ -256,6 +256,49 @@ try {
   for (const [size, [before, after]] of [['8193×1', scaled.wide], ['1×8193', scaled.tall]]) {
     check(`resizing a live canvas to ${size} clears the old frame`, before > 200 && after < 10, `red ${before} -> ${after}`);
   }
+
+  // Hold the first srcset request open until widening the viewport selects a different image.
+  const responsive = await browser.newPage();
+  responsive.on('pageerror', e => errors.push(String(e)));
+  await responsive.setViewport({ width: 320, height: 400, deviceScaleFactor: 1 });
+  await responsive.goto(base + '/test/blank.html');
+  await responsive.setRequestInterception(true);
+  const first = request => request.url() === base + '/small.png';
+  responsive.on('request', request => { if (!first(request)) request.continue(); });
+  const requested = responsive.waitForRequest(first);
+  const replacement = responsive.evaluate(async () => {
+    const { createGlass } = await import('/src/index.js');
+    const g = createGlass(document.createElement('canvas'), { width: 64, height: 32 });
+    const src = document.createElement('canvas');
+    src.width = 80; src.height = 40;
+    const ctx = src.getContext('2d');
+    ctx.fillStyle = 'red'; ctx.fillRect(0, 0, 80, 40);
+    const url = URL.createObjectURL(await new Promise(resolve => src.toBlob(resolve)));
+    const invalid = URL.createObjectURL(new Blob(['invalid'], { type: 'image/png' }));
+    const other = createGlass(document.createElement('canvas'), { width: 64, height: 32 });
+    const img = document.body.appendChild(new Image()), bad = document.body.appendChild(new Image());
+    const loaded = new Promise(resolve => { img.onload = img.onerror = resolve; });
+    img.sizes = bad.sizes = '100vw';
+    img.srcset = '/small.png 320w, ' + url + ' 800w';
+    bad.srcset = '/small.png 320w, ' + invalid + ' 800w';
+    const accepted = g.setSource(img, { live: true }).then(() => true, () => false);
+    const failed = other.setSource(bad, { live: true }).then(() => false, () => bad.complete && !bad.naturalWidth);
+    await loaded;
+    const drawn = await accepted && g.info.live && g.render();
+    const gl = g.canvas.getContext('webgl2'), pixel = new Uint8Array(4);
+    gl.readPixels(32, 16, 1, 1, gl.RGBA, gl.UNSIGNED_BYTE, pixel);
+    const rejected = await Promise.race([failed, new Promise(resolve => setTimeout(() => resolve(false), 3000))]);
+    g.destroy(); other.destroy();
+    URL.revokeObjectURL(url); URL.revokeObjectURL(invalid);
+    return { red: drawn && pixel[0] > 200 && pixel[1] < 40, rejected };
+  });
+  await requested;
+  await responsive.setViewport({ width: 800, height: 400, deviceScaleFactor: 1 });
+  const { red, rejected } = await replacement;
+  check('a live image draws its replacement when srcset changes during decode', red);
+  check('a broken srcset replacement rejects once it has finished loading', rejected);
+  await responsive.close();
+
   check('no page errors', errors.length === 0, errors.join(' | '));
 } finally {
   await close(browser); child.kill(); rmSync(tmp, { recursive: true, force: true });

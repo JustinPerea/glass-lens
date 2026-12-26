@@ -407,6 +407,34 @@ export function createGlass(canvas, options = {}) {
     return true;
   }
 
+  // A srcset switch can reject decode() while the replacement image is still loading.
+  function waitForReplacement(image, error) {
+    return new Promise((resolve, reject) => {
+      let done = false;
+      function finish(event) {
+        done = true;
+        image.removeEventListener('load', finish);
+        image.removeEventListener('error', finish);
+        if (event?.type === 'error' || !image.naturalWidth || !image.naturalHeight) reject(error);
+        else resolve();
+      }
+      if (image.complete) return finish();
+      image.addEventListener('load', finish);
+      image.addEventListener('error', finish);
+      // A broken srcset replacement can finish without an error event. Follow
+      // further candidate switches without retrying in a tight promise loop.
+      function watchFailure() {
+        if (done) return;
+        if (image.complete) return finish();
+        image.decode().catch(() => {
+          if (image.complete) finish();
+          else requestAnimationFrame(watchFailure);
+        });
+      }
+      watchFailure();
+    });
+  }
+
   function setSource(src, opts = {}) {
     if (destroyed) return Promise.reject(new Error('glass-lens: this renderer was destroyed'));
     const gen = ++srcGen;
@@ -420,7 +448,11 @@ export function createGlass(canvas, options = {}) {
       if (!isVideo) uploadLive();
     }
     if (asLive && !isImg) { useLive(); return Promise.resolve(); }
-    const ready = isImg && !(src.complete && src.naturalWidth) ? src.decode() : Promise.resolve();
+    let ready = Promise.resolve();
+    if (isImg && !(src.complete && src.naturalWidth)) {
+      ready = src.decode();
+      if (asLive) ready = ready.catch(error => waitForReplacement(src, error));
+    }
     return ready.then(() => {
       if (gen !== srcGen || destroyed) return;                 // a later source wins
       const [w, h] = sizeOf(src);
