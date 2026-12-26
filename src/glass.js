@@ -65,22 +65,28 @@ function canvasLayout(canvas) {
   const attrs = {}, pinned = {};
   const root = canvas.getRootNode();
   const scope = root.host ? root : canvas.ownerDocument;
-  // Reserve the selector in the same tree as the rule. Other bundles and
-  // canvases mounted before insertion must see the same reservations.
-  let id = 1;
-  while (scope.querySelector(`[data-glass-lens-size="${id}"]`)) id++;
-  // Layers take precedence in declaration order. Adopted sheets come after
-  // the page's layers, even with a zero-specificity selector.
-  const style = canvas.ownerDocument.createElement('style');
-  style.textContent = `@layer { :where(canvas[data-glass-lens-size="${id}"]) {} }`;
-  style.dataset.glassLensSize = id;
-  (root.host ? root : scope.head)?.prepend(style);
-  // The page can insert other rules at index zero. Keep a reference to
-  // our own declaration and leave the rest of the sheet active.
-  const sheet = style.sheet, layer = sheet?.cssRules[0];
-  const hints = layer?.cssRules?.[0]?.style;
   const marker = canvas.dataset.glassLensSize;
-  let measured;
+  // An element inserted into a shadow root changes :first-child, :last-child
+  // and :only-child. Adopt the rule without adding any siblings to the page.
+  const view = canvas.ownerDocument.defaultView;
+  const sheet = view && scope.adoptedStyleSheets && new view.CSSStyleSheet();
+  let hints;
+  if (sheet) {
+    // Reserve the selector on the sheet even before the canvas is connected.
+    // Independent copies of the library share the symbol in this tree.
+    const key = Symbol.for('glass-lens.size');
+    let id = 1;
+    while (scope.adoptedStyleSheets.some(s => s[key] === id) ||
+           scope.querySelector(`[data-glass-lens-size="${id}"]`)) id++;
+    sheet[key] = id;
+    sheet.replaceSync(`@layer { :where(canvas[data-glass-lens-size="${id}"]) {} }`);
+    hints = sheet.cssRules[0]?.cssRules?.[0]?.style;
+    if (hints) {
+      scope.adoptedStyleSheets = [sheet, ...scope.adoptedStyleSheets];
+      canvas.dataset.glassLensSize = id;
+    }
+  }
+  let measured, ratio;
 
   function remember(axis) { attrs[axis] = canvas.getAttribute(axis); }
   axes.forEach(remember);
@@ -89,7 +95,7 @@ function canvasLayout(canvas) {
     if (!dimensions.length) {
       // Also check on resize() with no records. A media query or a CSSOM
       // edit can change the page's rules without touching the DOM.
-      if (measured && hints) updateFlex();
+      if (measured && hints) updateHints();
       return;
     }
     for (const record of dimensions) remember(record.attributeName);
@@ -98,13 +104,20 @@ function canvasLayout(canvas) {
     restore();
   }
   const observer = new MutationObserver(changed);
-  // Selector changes higher in the tree can remove the automatic minimum
-  // while the previous flex hint still keeps the box from changing size.
+  // Observe the ancestor chain. A selector can change the page's minimum
+  // or ratio while the old hint still keeps the box from changing size.
   for (let node = canvas; node; node = node.parentElement || node.parentNode?.host) {
     observer.observe(node, { attributes: true });
   }
 
-  if (hints) canvas.dataset.glassLensSize = id;
+  // Changing the text of an existing stylesheet can also replace a hint.
+  if (hints) {
+    for (const { ownerNode } of scope.styleSheets) {
+      if (ownerNode?.localName === 'style') {
+        observer.observe(ownerNode, { childList: true, characterData: true, subtree: true });
+      }
+    }
+  }
 
   function restore() {
     if (hints) hints.cssText = '';
@@ -121,23 +134,18 @@ function canvasLayout(canvas) {
     observer.takeRecords();
   }
 
-  // Size containment drops a flex item's automatic minimum. A canvas at
-  // that minimum cannot shrink further. Keep the page's own flex rules,
-  // including explicit minimum sizes and scrollable overflow.
-  function updateFlex(watchStyles = false) {
-    hints.flexShrink = hints.minWidth = hints.minHeight = '';
-    const parent = canvas.parentElement && getComputedStyle(canvas.parentElement);
-    if (!parent?.display.endsWith('flex')) return;
-    if (watchStyles) {
-      // An existing style element can change a flex minimum without
-      // touching the canvas. Observe its text while this renderer is alive.
-      for (const { ownerNode } of scope.styleSheets) {
-        if (ownerNode?.localName === 'style' && !ownerNode.dataset.glassLensSize) {
-          observer.observe(ownerNode, { childList: true, characterData: true, subtree: true });
-        }
-      }
-    }
+  function updateHints() {
+    // Adopted rules come after the page's CSS layers. Read the page's
+    // ratio and minimum without our hints before filling in either one.
+    hints.aspectRatio = hints.flexShrink = hints.minWidth = hints.minHeight = '';
     const css = getComputedStyle(canvas);
+    // Width and height attributes contribute 'auto w / h' using device px.
+    if (css.aspectRatio.startsWith('auto')) hints.aspectRatio = ratio;
+
+    // Size containment drops a flex item's automatic minimum.
+    const container = canvas.parentElement || root.host;
+    const parent = container && getComputedStyle(container);
+    if (!parent?.display.endsWith('flex')) return;
     const column = parent.flexDirection.startsWith('column');
     const limit = column ? css.minHeight : css.minWidth;
     if (limit !== 'auto' || !['visible', 'clip'].includes(css.overflow)) return;
@@ -174,8 +182,8 @@ function canvasLayout(canvas) {
       hints.containerType = 'size';
       hints.containIntrinsicSize = `${width}px ${height}px`;
       // The natural ratio applies to the content, even under border-box.
-      hints.aspectRatio = `auto ${width} / ${height}`;
-      updateFlex(true);
+      ratio = `auto ${width} / ${height}`;
+      updateHints();
     }
     return measured;
   }
@@ -212,11 +220,8 @@ function canvasLayout(canvas) {
     if (hints) {
       if (marker == null) delete canvas.dataset.glassLensSize;
       else canvas.dataset.glassLensSize = marker;
-      const index = Array.from(sheet.cssRules).indexOf(layer);
-      if (index >= 0) sheet.deleteRule(index);
+      scope.adoptedStyleSheets = scope.adoptedStyleSheets.filter(s => s !== sheet);
     }
-    if (!sheet?.cssRules.length) style.remove();
-    else delete style.dataset.glassLensSize;
   }
   return { measure, afterResize, destroy };
 }

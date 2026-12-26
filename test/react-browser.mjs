@@ -319,6 +319,33 @@ try {
     !ancestor.errors.length && [300, 200, 200, 200, 160].every((w, i) =>
       ancestor.sizes[i] === [w, w / 2, w, w / 2, w, w / 2].join()), JSON.stringify(ancestor));
 
+  const shadow = await page.evaluate(async () => {
+    const { createGlass } = await import('/src/index.js');
+    const host = document.body.appendChild(document.createElement('div'));
+    const root = host.attachShadow({ mode: 'open' });
+    const c = root.appendChild(document.createElement('canvas'));
+    const css = root.appendChild(document.createElement('style'));
+    css.textContent = `@layer app {
+      canvas:first-child { width:180px; height:90px }
+      :host(.square) canvas:first-child { height:auto; aspect-ratio:1 }
+    }`;
+    const pageSheet = new CSSStyleSheet();
+    root.adoptedStyleSheets = [pageSheet];
+    const g = createGlass(c, { dpr: 2 });
+    const size = () => [c.clientWidth, c.clientHeight, g.info.width, g.info.height, c.width, c.height].join();
+    const initial = size();
+    host.className = 'square';
+    g.resize();
+    const square = size(), stable = root.firstChild === c && root.lastChild === css;
+    g.destroy();
+    const clean = root.childElementCount === 2 && root.adoptedStyleSheets.length === 1 && root.adoptedStyleSheets[0] === pageSheet;
+    host.remove();
+    return { initial, square, stable, clean };
+  });
+  check('shadow child selectors and the host’s size rules survive mounting glass',
+    shadow.initial === '180,90,180,90,360,180' && shadow.square === '180,180,180,180,360,360' &&
+    shadow.stable && shadow.clean, JSON.stringify(shadow));
+
   check('no errors', !r.errs.length && !errors.length, [...r.errs, ...errors].join(' | '));
 } finally {
   await close(browser); child.kill(); rmSync(tmp, { recursive: true, force: true });
