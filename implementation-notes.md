@@ -85,3 +85,4 @@ Guards that ran with each scene: the glass changes 15.6 to 19.9% of the frame ag
 - Live images share the still-image decode and generation checks before becoming active. A failed decode rejects, and a later source or clear wins. Videos and live canvases retain their existing upload timing.
 - Scaled live uploads use the 2D copy operation to replace the entire frame, including its alpha. The demo check clears a strip of a 5120 px canvas and reads the rendered pixel before and after.
 - On stage resize, fit each affected spring to the new card bounds. Snapping updates the centre and target and stops the old velocity. Ordinary drags keep their original range and spring behaviour.
+- A motion preference change rebuilds only a built-in background. An uploaded image stays in place and a video pauses or resumes using the same element and object URL. The demo check uses the file input for both and samples video frames across both changes.

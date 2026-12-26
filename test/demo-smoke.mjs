@@ -75,6 +75,20 @@ try {
   const i2 = await page.evaluate(() => window.demo.glass.info);
   check('a picked image becomes the source', !i2.live && i2.source.join() === '400,300');
 
+  async function toggleMotion(reduce) {
+    await page.evaluate(() => {
+      window.motionChanged = new Promise(resolve => {
+        matchMedia('(prefers-reduced-motion: reduce)').addEventListener('change',
+          () => requestAnimationFrame(() => resolve()), { once: true });
+      });
+    });
+    await page.emulateMediaFeatures([{ name: 'prefers-reduced-motion', value: reduce ? 'reduce' : 'no-preference' }]);
+    await page.evaluate(() => window.motionChanged);
+    return page.evaluate(() => window.demo.glass.info);
+  }
+  const still = await toggleMotion(true), restored = await toggleMotion(false);
+  check('motion changes keep the picked image', [still, restored].every(i => !i.live && i.source?.join() === '400,300'));
+
   // A video source: recorded in the page from a moving canvas, then played.
   const vid = await page.evaluate(async () => {
     if (!window.MediaRecorder) return { skipped: 'no MediaRecorder' };
@@ -84,17 +98,27 @@ try {
     let f = 0; const id = setInterval(() => { x.fillStyle = `hsl(${f * 12},70%,50%)`; x.fillRect(0, 0, 320, 240); x.fillStyle = '#fff'; x.fillRect((f * 9) % 320, 80, 40, 80); f++; }, 33);
     rec.start(); await new Promise(r => setTimeout(r, 1500)); rec.stop(); clearInterval(id);
     await new Promise(r => { rec.onstop = r; });
-    const v = document.createElement('video'); v.muted = true; v.loop = true; v.playsInline = true; v.src = URL.createObjectURL(new Blob(parts, { type: 'video/webm' }));
-    await new Promise((res, rej) => { v.onloadeddata = res; v.onerror = rej; });
-    await v.play();
-    const g = window.demo.glass; await g.setSource(v);
-    const cv = g.canvas, gl = cv.getContext('webgl2');
-    const grab = () => { g.render(); const p = new Uint8Array(4 * 32); gl.readPixels(0, cv.height >> 1, 32, 1, gl.RGBA, gl.UNSIGNED_BYTE, p); return Array.from(p).join(); };
-    const s1 = grab(); await new Promise(r => setTimeout(r, 500)); const s2 = grab();
-    return { live: g.info.live, source: g.info.source, changed: s1 !== s2 };
+    const files = new DataTransfer();
+    files.items.add(new File(parts, 'pick.webm', { type: 'video/webm' }));
+    const input = document.getElementById('file');
+    input.files = files.files;
+    input.dispatchEvent(new Event('change'));
   });
-  if (vid.skipped) console.log('skip video: ' + vid.skipped);
-  else check('a playing video source updates the frame', vid.live && vid.source.join() === '320,240' && vid.changed);
+  if (vid?.skipped) console.log('skip video: ' + vid.skipped);
+  else {
+    await page.waitForFunction(() => window.demo.glass.info.source?.[0] === 320, { timeout: 5000 });
+    const changes = async () => {
+      const first = await sig();
+      await new Promise(resolve => setTimeout(resolve, 350));
+      return first !== await sig();
+    };
+    check('a playing video source updates the frame', await changes());
+    const paused = await toggleMotion(true);
+    const held = !(await changes());
+    const resumed = await toggleMotion(false);
+    check('motion changes keep the picked video', [paused, resumed].every(i => i.live && i.source?.join() === '320,240'));
+    check('reduced motion pauses the video and turning it off resumes playback', held && await changes());
+  }
   // The README's quick start: an <img> still loading is awaited; then an OffscreenCanvas source.
   const qs = await page.evaluate(async () => {
     const { createGlass } = await import('/src/index.js');

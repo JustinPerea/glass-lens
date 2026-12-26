@@ -128,7 +128,7 @@ canvas.addEventListener('pointercancel', endDrag);
 // ---- Loop: step springs at 120 Hz, draw while something moves ----
 let mode = 'moving', video = null, running = false, last = 0, t0 = performance.now();
 const springs = [card.x, card.y, card.press];
-const busy = () => mode === 'moving' && !reduced.matches || !!video || !!drag || springs.some(s => !s.rest());
+const busy = () => mode === 'moving' && !reduced.matches || (video && !video.paused) || !!drag || springs.some(s => !s.rest());
 function frame(now) {
   const dt = Math.min(0.05, (now - last) / 1000); last = now;
   const n = Math.max(1, Math.ceil(dt * 120));
@@ -186,7 +186,16 @@ $('save').addEventListener('click', async () => {
 });
 
 new ResizeObserver(() => { glass.resize(); glass.setShapes(shapes(true)); glass.render(); }).observe(stage);
-reduced.addEventListener('change', () => { for (const k of ['x', 'y']) [card[k].k, card[k].c] = tune('move'); [card.press.k, card.press.c] = tune('press'); useBackground(mode === 'file' ? 'type' : mode); });
+reduced.addEventListener('change', () => {
+  for (const k of ['x', 'y']) [card[k].k, card[k].c] = tune('move');
+  [card.press.k, card.press.c] = tune('press');
+  if (mode !== 'file') return useBackground(mode);
+  if (video) {
+    if (reduced.matches) video.pause();
+    else video.play().catch(() => {});
+    wake();
+  }
+});
 useBackground('moving');
 window.demo = { glass, card };   // for the smoke test
 </script>
