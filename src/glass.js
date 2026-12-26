@@ -379,7 +379,9 @@ export function createGlass(canvas, options = {}) {
       const k = m / Math.max(w, h); uw = Math.round(w * k); uh = Math.round(h * k);
       liveScale ||= document.createElement('canvas');
       if (liveScale.width !== uw || liveScale.height !== uh) { liveScale.width = uw; liveScale.height = uh; }
-      liveScale.getContext('2d').drawImage(el, 0, 0, uw, uh); src = liveScale;
+      const cx = liveScale.getContext('2d');
+      cx.globalCompositeOperation = 'copy';  // Replace the previous frame, including transparent pixels.
+      cx.drawImage(el, 0, 0, uw, uh); src = liveScale;
     }
     const resized = w !== imgW || h !== imgH;
     img = el; imgW = w; imgH = h;

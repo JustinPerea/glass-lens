@@ -121,6 +121,28 @@ try {
   check('a loading live image is drawable when setSource resolves', images.loading && images.ready);
   check('a broken live image rejects', images.rejected);
   check('clearing a pending live image wins', images.cleared);
+  const scaled = await page.evaluate(async () => {
+    const { createGlass } = await import('/src/index.js');
+    const g = createGlass(document.createElement('canvas'), { width: 128, height: 32 });
+    const src = document.createElement('canvas');
+    src.width = 5120; src.height = 128;
+    const ctx = src.getContext('2d');
+    ctx.fillStyle = 'red'; ctx.fillRect(0, 0, src.width, src.height);
+    await g.setSource(src, { live: true });
+    const gl = g.canvas.getContext('webgl2');
+    const sample = () => {
+      g.render();
+      const p = new Uint8Array(4);
+      gl.readPixels(g.canvas.width / 2, g.canvas.height / 2, 1, 1, gl.RGBA, gl.UNSIGNED_BYTE, p);
+      return p[0];
+    };
+    const before = sample();
+    ctx.clearRect(2400, 0, 320, src.height);
+    const after = sample();
+    g.destroy();
+    return { before, after };
+  });
+  check('cleared pixels disappear from a scaled live canvas', scaled.before > 200 && scaled.after < 10, `red ${scaled.before} -> ${scaled.after}`);
   check('no page errors', errors.length === 0, errors.join(' | '));
 } finally {
   await close(browser); child.kill(); rmSync(tmp, { recursive: true, force: true });
