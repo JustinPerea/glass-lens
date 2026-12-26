@@ -51,6 +51,45 @@ try {
     root.unmount(); await wait(50);
     return { canvases, info1, changed: s1 !== s2, mat, png: blob.type, errs, after: ref.current };
   });
+  const sizes = await page.evaluate(async () => {
+    const { GlassCanvas } = await import('/src/react.js');
+    const root = ReactDOM.createRoot(document.getElementById('root'));
+    document.head.appendChild(document.createElement('style'));
+    const result = await new Promise(resolve => {
+      const ref = g => {
+        if (!g) return;
+        const c = g.canvas;
+        const size = () => [c.clientWidth, c.clientHeight, c.width, c.height].join();
+        const first = size();
+        g.resize();
+        const second = size();
+        // Bound a regression before the observer allocates larger buffers.
+        document.styleSheets[0].insertRule('#root canvas { width:50%; height:80px }');
+        requestAnimationFrame(() => requestAnimationFrame(() => resolve([first, second, size()])));
+      };
+      root.render(React.createElement(GlassCanvas, { ref, dpr: 2 }));
+    });
+    root.unmount();
+    return result;
+  });
+  check('unsized canvas stays at 300×150 CSS pixels at DPR 2', sizes[0] === '300,150,600,300' && sizes[1] === sizes[0], sizes.slice(0, 2).join(' -> '));
+  check('ResizeObserver follows CSS changes', sizes[2] === '450,80,900,160', sizes[2]);
+  const revealed = await page.evaluate(async () => {
+    const { createGlass } = await import('/src/index.js');
+    return ['auto', '1'].map(ratio => {
+      const c = document.body.appendChild(document.createElement('canvas'));
+      c.style.display = 'none';
+      if (ratio !== 'auto') c.style.aspectRatio = ratio;
+      const g = createGlass(c, { dpr: 2 });
+      c.style.display = 'block';
+      g.resize();
+      const size = [c.clientWidth, c.clientHeight, c.width, c.height].join();
+      g.destroy(); c.remove();
+      return size;
+    });
+  });
+  check('revealing a hidden canvas preserves its intrinsic or CSS aspect ratio',
+    revealed[0] === '300,150,600,300' && revealed[1] === '300,300,600,600', revealed.join(' / '));
   check('one canvas after StrictMode double mount', r.canvases === 1);
   check('ref is the glass instance with a source and one shape', !!r.info1 && r.info1.source && r.info1.tones.length === 1, r.info1 && `canvas ${r.info1.canvas.join('×')}`);
   check('new shapes and material props redraw', r.changed && r.mat === 0.85);

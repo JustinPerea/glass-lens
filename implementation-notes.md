@@ -78,3 +78,7 @@ Guards that ran with each scene: the glass changes 15.6 to 19.9% of the frame ag
 - React 19, and the React wrapper's `ResizeObserver` resizing.
 - Performance: no frame timing was measured. A live source rebuilds the scene cache and pyramid on every render, as in the lab.
 - React Native and Expo (the README lists routes, untried). expo-gl facts in the README come from Expo's GLView docs (docs.expo.dev/versions/latest/sdk/gl-view, read 2026-11-27).
+
+## Sizes and sources
+
+- When a backing resize changes the layout box, preserve the canvas's original intrinsic dimensions and ratio with CSS size containment. This keeps the default 300 × 150 box stable across observer callbacks while allowing stylesheet dimensions to take over. The React browser check covers both at DPR 2.
