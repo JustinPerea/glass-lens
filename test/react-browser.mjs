@@ -61,7 +61,10 @@ try {
     const sheet = document.head.appendChild(document.createElement('style'));
     sheet.textContent = `
       .paint { contain: paint !important }
+      .normal { container-type: normal !important }
       .fixed { width: 240px; height: 90px }
+      .hidden { display: none }
+      .square { display: block; width: 200px; aspect-ratio: 1; contain: paint }
     `;
     function measure(initial, next) {
       const c = document.body.appendChild(document.createElement('canvas'));
@@ -72,15 +75,23 @@ try {
       g.resize(); g.resize();
       const size = [c.clientWidth, c.clientHeight, c.width, c.height].join();
       const contain = getComputedStyle(c).contain;
-      g.destroy(); c.remove();
-      return { size, contain };
+      const overlap = document.body.appendChild(document.createElement('div'));
+      overlap.style.cssText = 'display:inline-block; vertical-align:top; width:80px; height:80px; margin-top:-70px';
+      const onTop = document.elementFromPoint(20, c.getBoundingClientRect().bottom - 30) === c;
+      g.destroy(); c.remove(); overlap.remove();
+      return { size, contain, onTop };
     }
     const paint = measure('paint', 'paint'), removed = measure('fixed', '');
+    const normal = measure('normal', 'normal');
+    const shown = measure('hidden', 'square');
     sheet.remove();
-    return { paint, removed };
+    return { paint, removed, normal, shown };
   });
   check('an important paint rule cannot cause growth', layout.paint.size === '300,150,600,300' && layout.paint.contain.includes('paint'), layout.paint.size);
   check('removing CSS dimensions restores the original canvas size', layout.removed.size === '300,150,600,300', layout.removed.size);
+  check('the buffer cannot drive layout when size containment is unavailable', layout.normal.size === '300,150,600,300', layout.normal.size);
+  check('a stylesheet can give a revealed canvas a new ratio', layout.shown.size === '200,200,400,400', layout.shown.size);
+  check('paint containment keeps glass above the overlap', layout.shown.contain.includes('paint') && layout.shown.onTop, layout.shown.contain);
   const sizes = await page.evaluate(async () => {
     const { GlassCanvas } = await import('/src/react.js');
     const root = ReactDOM.createRoot(document.getElementById('root'));

@@ -463,14 +463,26 @@ export function createGlass(canvas, options = {}) {
   }
 
   // ---- Size ----
-  // Capture the logical dimensions before the first buffer write, even when CSS
-  // currently supplies both axes. Those rules can disappear on a later resize.
-  if (sizeOpt.w == null || sizeOpt.h == null) {
-    const { style, width, height } = canvas;
-    style.containerType = 'size';
-    style.containIntrinsicSize ||= `${width}px ${height}px`;
-    const ratio = getComputedStyle(canvas).aspectRatio;
-    if (!ratio || ratio === 'auto') style.aspectRatio = `${width} / ${height}`;
+  // Canvas attributes double as the drawing-buffer size. Supply their original
+  // layout hints in a low-priority layer so page rules can change either axis,
+  // aspect ratio or paint containment, including while the canvas is hidden.
+  const axes = ['width', 'height'];
+  const initial = axes.map(axis => canvas.getAttribute(axis));
+  const pinned = {};
+  const autoSize = sizeOpt.w == null || sizeOpt.h == null;
+  const root = canvas.getRootNode();
+  const scope = root.host ? root : canvas.ownerDocument;
+  const defaults = autoSize && scope.adoptedStyleSheets && new canvas.ownerDocument.defaultView.CSSStyleSheet();
+  function setIntrinsicSize(w, h) {
+    const size = `${w}x${h}`;
+    canvas.dataset.glassLensSize = size;
+    defaults.replaceSync(`@layer {
+      :where(canvas[data-glass-lens-size="${size}"]) {
+        container-type: size;
+        contain-intrinsic-size: ${w}px ${h}px;
+        aspect-ratio: auto ${w} / ${h};
+      }
+    }`);
   }
 
   function resize(width, height) {
@@ -486,8 +498,21 @@ export function createGlass(canvas, options = {}) {
     if (sizeOpt.h != null) canvas.style.height = H + 'px';
     dpr = dprOpt ?? Math.min((typeof window !== 'undefined' && window.devicePixelRatio) || 1, 2);
     const cw = Math.round(W * dpr), ch = Math.round(H * dpr);
-    if (cw !== canvas.width) canvas.width = cw;
-    if (ch !== canvas.height) canvas.height = ch;
+    if (cw !== canvas.width || ch !== canvas.height) {
+      if (cw !== canvas.width) canvas.width = cw;
+      if (ch !== canvas.height) canvas.height = ch;
+      // A browser without size containment (or CSS disabling it) must never
+      // feed the new backing dimensions back into the next observer callback.
+      if (autoSize && w && h) {
+        const box = canvas.getBoundingClientRect();
+        for (const axis of axes) {
+          const value = axis === 'width' ? w : h;
+          if (sizeOpt[axis === 'width' ? 'w' : 'h'] != null || box[axis] === value) continue;
+          pinned[axis] ??= canvas.style[axis];
+          canvas.style[axis] = value + 'px';
+        }
+      }
+    }
     cam.x.x = W / 2; cam.y.x = H / 2;
     sceneStale = true;
     buildLum(); measureTones();
@@ -532,6 +557,17 @@ export function createGlass(canvas, options = {}) {
     canvas.removeEventListener('webglcontextlost', onLost);
     canvas.removeEventListener('webglcontextrestored', onRestored);
     freeGL();
+    if (defaults) {
+      scope.adoptedStyleSheets = scope.adoptedStyleSheets.filter(sheet => sheet !== defaults);
+      delete canvas.dataset.glassLensSize;
+    }
+    if (autoSize) {
+      Object.assign(canvas.style, pinned);
+      axes.forEach((name, i) => {
+        if (initial[i] == null) canvas.removeAttribute(name);
+        else canvas.setAttribute(name, initial[i]);
+      });
+    }
     // The context itself is left alive: getContext returns it again for the same canvas,
     // so a new createGlass on this canvas (React StrictMode remounts) works.
     fb = {}; progs = null; quad = null; imgTex = null; img = null; ownImg = null; live = null; shapes = [];
@@ -539,6 +575,10 @@ export function createGlass(canvas, options = {}) {
 
   // ---- Boot ----
   initGL();
+  if (defaults) {
+    setIntrinsicSize(canvas.width, canvas.height);
+    scope.adoptedStyleSheets = [...scope.adoptedStyleSheets, defaults];
+  }
   resize();
   if (options.material != null) setMaterial(options.material);
   if (options.shapes) setShapes(options.shapes);
