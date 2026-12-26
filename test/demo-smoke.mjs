@@ -49,6 +49,24 @@ try {
   const png = await page.evaluate(async () => { const b = await window.demo.glass.toBlob(); const u = new Uint8Array(await b.arrayBuffer()); return { type: b.type, size: b.size, sig: Array.from(u.slice(0, 4)) }; });
   check('Save PNG (toBlob) gives a PNG', png.type === 'image/png' && png.sig.join() === '137,80,78,71', `${png.size} bytes`);
 
+  await page.setViewport({ width: 320, height: 700, deviceScaleFactor: 2 });
+  const narrow = await page.evaluate(async () => {
+    await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+    const { glass, card } = window.demo;
+    const r = glass.canvas.getBoundingClientRect();
+    const inside = (s, limit) => [s.x, s.t].every(v => v > 0 && v < limit);
+    return { reachable: inside(card.x, r.width) && inside(card.y, r.height),
+      x: r.left + card.x.x, y: r.top + card.y.x, target: card.x.t };
+  });
+  check('the card and its target stay reachable after shrinking the stage', narrow.reachable);
+  if (narrow.reachable) {
+    await page.mouse.move(narrow.x, narrow.y); await page.mouse.down();
+    const dx = narrow.target > 144 ? -30 : 30;
+    await page.mouse.move(narrow.x + dx, narrow.y); await page.mouse.up();
+    const target = await page.evaluate(() => window.demo.card.x.t);
+    check('the card still drags after resize', Math.abs(target - narrow.target - dx) < 2);
+  }
+
   // A picked image file.
   const dataUrl = await page.evaluate(() => { const c = document.createElement('canvas'); c.width = 400; c.height = 300; const x = c.getContext('2d'); x.fillStyle = '#123456'; x.fillRect(0, 0, 400, 300); x.fillStyle = '#fedcba'; x.fillRect(100, 50, 200, 200); return c.toDataURL('image/png'); });
   const file = join(tmp, 'pick.png'); writeFileSync(file, Buffer.from(dataUrl.split(',')[1], 'base64'));

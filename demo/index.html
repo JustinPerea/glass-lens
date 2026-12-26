@@ -85,15 +85,19 @@ function drawBackground(t) {
 const tune = k => (reduced.matches ? SPRINGS_REDUCED : SPRINGS)[k];
 const card = { kind: 'rect', w: 320, h: 200, r: 34, x: new Spring(0, ...tune('move')), y: new Spring(0, ...tune('move')), press: new Spring(0, ...tune('press')) };
 let layoutDone = false;
-function layout() {
+function fitAxis(s, limit, half) {
+  const target = Math.max(half, Math.min(limit - half, s.t));
+  if (target !== s.t || s.x < half || s.x > limit - half) s.snap(target);
+}
+function shapes(resized = false) {
   const r = canvas.getBoundingClientRect();
   const W = r.width, H = r.height;
-  if (!layoutDone) { card.x.snap(W / 2); card.y.snap(H / 2 - 20); layoutDone = true; }
-  return { W, H };
-}
-function shapes() {
-  const { W, H } = layout();
   const cardW = Math.min(card.w, W - 32), cardH = Math.min(card.h, H * 0.5);
+  if (!layoutDone) { card.x.snap(W / 2); card.y.snap(H / 2 - 20); layoutDone = true; }
+  else if (resized) {
+    fitAxis(card.x, W, cardW / 2);
+    fitAxis(card.y, H, cardH / 2);
+  }
   return [
     { kind: 'rect', x: card.x.x, y: card.y.x, w: cardW, h: cardH, r: card.r, press: Math.max(0, card.press.x) },
     { kind: 'capsule', x: W / 2 - 34, y: H - 48, w: Math.min(220, W - 120), h: 58 },
@@ -181,7 +185,7 @@ $('save').addEventListener('click', async () => {
   } catch (err) { say(err.message); }
 });
 
-new ResizeObserver(() => { glass.resize(); glass.setShapes(shapes()); glass.render(); }).observe(stage);
+new ResizeObserver(() => { glass.resize(); glass.setShapes(shapes(true)); glass.render(); }).observe(stage);
 reduced.addEventListener('change', () => { for (const k of ['x', 'y']) [card[k].k, card[k].c] = tune('move'); [card.press.k, card.press.c] = tune('press'); useBackground(mode === 'file' ? 'type' : mode); });
 useBackground('moving');
 window.demo = { glass, card };   // for the smoke test
