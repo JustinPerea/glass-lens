@@ -197,6 +197,9 @@ try {
     }
     const loading = new Image();
     const inLoad = new Promise(resolve => { loading.onload = () => resolve(drawsRed()); });
+    // Keep decode pending until the load handler has sampled the first frame.
+    const decode = loading.decode.bind(loading);
+    loading.decode = () => inLoad.then(decode);
     loading.src = URL.createObjectURL(await new Promise(resolve => src.toBlob(resolve)));
     const ready = g.setSource(loading, { live: true });
     const onload = await inLoad;
