@@ -559,7 +559,8 @@ export function createGlass(canvas, options = {}) {
     if (!w || !h) return false;
     let src = el, uw = w, uh = h;
     if (Math.max(w, h) > m) {
-      const k = m / Math.max(w, h); uw = Math.round(w * k); uh = Math.round(h * k);
+      const k = m / Math.max(w, h);
+      uw = Math.max(1, Math.round(w * k)); uh = Math.max(1, Math.round(h * k));
       liveScale ||= document.createElement('canvas');
       if (liveScale.width !== uw || liveScale.height !== uh) { liveScale.width = uw; liveScale.height = uh; }
       copyFrame(liveScale.getContext('2d'), el); src = liveScale;

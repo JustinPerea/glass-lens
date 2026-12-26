@@ -201,13 +201,27 @@ try {
     const before = sample();
     ctx.clearRect(2400, 0, 320, src.height);
     const after = sample();
+
+    // At 8193 px the short side scales below half a pixel. Resizing clears the source.
+    function strip(side) {
+      src.width = src.height = 1;
+      src[side] = 8192;
+      ctx.fillStyle = 'red'; ctx.fillRect(0, 0, src.width, src.height);
+      const red = sample();
+      src[side] = 8193;
+      return [red, sample()];
+    }
+    const wide = strip('width'), tall = strip('height');
     g.destroy();
-    return { before, after, bright, dark };
+    return { before, after, bright, dark, wide, tall };
   });
   check('cleared pixels disappear from a scaled live canvas', scaled.before > 200 && scaled.after < 10, `red ${scaled.before} -> ${scaled.after}`);
   check('automatic tone follows clearing a white live canvas',
     scaled.bright.meanLum > 0.99 && scaled.bright.tones[0] === 0 && scaled.dark.tones[0] === 1 && scaled.dark.meanLum < 0.01,
     `brightness ${scaled.bright.meanLum} -> ${scaled.dark.meanLum}`);
+  for (const [size, [before, after]] of [['8193×1', scaled.wide], ['1×8193', scaled.tall]]) {
+    check(`resizing a live canvas to ${size} clears the old frame`, before > 200 && after < 10, `red ${before} -> ${after}`);
+  }
   check('no page errors', errors.length === 0, errors.join(' | '));
 } finally {
   await close(browser); child.kill(); rmSync(tmp, { recursive: true, force: true });
