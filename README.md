@@ -95,7 +95,7 @@ The canvas needs a CSS size because it can keep growing on high-density screens 
 
 Returns an object with:
 
-- **`setSource(src, { live }?)`** → `Promise`. `src` is an `HTMLImageElement`, `HTMLVideoElement`, `HTMLCanvasElement`, `OffscreenCanvas` or `ImageBitmap`, or `null` to clear it. Images still loading are awaited. Stills are copied once (capped at 4096 px on the long side, transparency flattened onto `#F4F1E9`, as in the lab). Videos, and any source passed with `{ live: true }`, are uploaded again on each `render()` (a video only when its frame changed). The source is cover-fitted to the canvas. If you call `setSource` again before an earlier image finishes decoding, the later call wins.
+- **`setSource(src, { live }?)`** → `Promise`. `src` is an `HTMLImageElement`, `HTMLVideoElement`, `HTMLCanvasElement`, `OffscreenCanvas` or `ImageBitmap`, or `null` to clear it. The renderer waits for still images to load and copies them once (capped at 4096 px on the long side, transparency flattened onto `#F4F1E9`, as in the lab). Videos, and any source passed with `{ live: true }`, are uploaded again on each `render()` (a video only when its frame changed). With `{ live: true }`, `setSource()` does not wait for an image, so use `await img.decode()` first to know it has loaded. The source is cover-fitted to the canvas. If you call `setSource` again before an earlier image finishes decoding, the later call wins.
 - **`setShapes(shapes)`**. Up to 8 shapes (the shader's limit; more throws a `RangeError`). Each shape:
 
   | Field | | |

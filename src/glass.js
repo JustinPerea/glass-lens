@@ -297,14 +297,11 @@ export function createGlass(canvas, options = {}) {
     }
   }
 
-  // Width and height attributes can be set before the image has pixels.
-  function imageNotReady(el) {
-    return el.localName === 'img' && (!el.complete || !el.naturalWidth || !el.naturalHeight);
-  }
-
-  // Reused canvases must replace the whole frame, including transparent pixels.
+  // A canvas (including OffscreenCanvas) or video can lose pixels between frames.
   function copyFrame(cx, source) {
-    cx.clearRect(0, 0, cx.canvas.width, cx.canvas.height);
+    if (typeof source.getContext === 'function' || source.localName === 'video') {
+      cx.clearRect(0, 0, cx.canvas.width, cx.canvas.height);
+    }
     cx.drawImage(source, 0, 0, cx.canvas.width, cx.canvas.height);
   }
 
@@ -312,7 +309,7 @@ export function createGlass(canvas, options = {}) {
   // The whole image is kept as a small grid of linear luminance. Lookups map world
   // points through the cover fit and the scroll offset (mirrored, like the texture).
   function buildLum() {
-    if (!img || !imgW || !imgH || imageNotReady(img)) return;
+    if (!img || !imgW || !imgH) return;
     lumCanvas ||= document.createElement('canvas');
     const k = 160 / Math.max(imgW, imgH), lw = Math.max(1, Math.round(imgW * k)), lh = Math.max(1, Math.round(imgH * k));
     if (lumCanvas.width !== lw || lumCanvas.height !== lh) { lumCanvas.width = lw; lumCanvas.height = lh; }
@@ -383,12 +380,7 @@ export function createGlass(canvas, options = {}) {
   // lab (uploadVideo): frames bigger than the texture cap go through a scaled 2D canvas.
   let liveScale = null;
   function uploadLive() {
-    const el = live.el;
-    if (imageNotReady(el)) {
-      lumAt = -Infinity; // Sample the first drawable frame even if the size is unchanged.
-      return false;
-    }
-    const [w, h] = sizeOf(el), m = maxSide();
+    const el = live.el, [w, h] = sizeOf(el), m = maxSide();
     if (!w || !h) return false;
     let src = el, uw = w, uh = h;
     if (Math.max(w, h) > m) {
@@ -417,48 +409,18 @@ export function createGlass(canvas, options = {}) {
     return true;
   }
 
-  let cancelLiveWait;
-  function waitForLiveImage(image) {
-    return new Promise((resolve, reject) => {
-      function finish(error) {
-        if (cancelLiveWait !== finish) return;
-        cancelLiveWait = null;
-        if (error) reject(error);
-        else resolve();
-      }
-      // decode() can reject before onerror sets a fallback. A srcset switch
-      // can also interrupt decoding, even without an error event.
-      function decode() {
-        image.decode().then(finish, error => setTimeout(waitForReplacement, 0, error));
-      }
-      function waitForReplacement(error) {
-        if (cancelLiveWait !== finish) return;
-        if (!image.complete) decode();
-        else if (image.naturalWidth && image.naturalHeight) finish();
-        else finish(error);
-      }
-      cancelLiveWait = finish;
-      decode();
-    });
-  }
-
   function setSource(src, opts = {}) {
     if (destroyed) return Promise.reject(new Error('glass-lens: this renderer was destroyed'));
-    cancelLiveWait?.();
     const gen = ++srcGen;
     if (src == null) { img = null; live = null; imgTex && gl.deleteTexture(imgTex); imgTex = null; imgTexW = imgTexH = 0; lumLin = null; return Promise.resolve(); }
     const isVideo = typeof HTMLVideoElement !== 'undefined' && src instanceof HTMLVideoElement;
-    // An image from another window has a different HTMLImageElement constructor.
-    const isImg = src.localName === 'img';
-    function useLive() {
+    if (isVideo || opts.live) {
       live = { el: src, video: isVideo, lastT: -1 }; lumAt = 0;
       if (!isVideo) uploadLive();
+      return Promise.resolve();
     }
-    if (isVideo || opts.live) {
-      useLive();
-      if (!isImg || (src.complete && src.naturalWidth && src.naturalHeight)) return Promise.resolve();
-      return waitForLiveImage(src);
-    }
+    // An image from another window has a different HTMLImageElement constructor.
+    const isImg = src.localName === 'img';
     const ready = isImg && !(src.complete && src.naturalWidth) ? src.decode() : Promise.resolve();
     return ready.then(() => {
       if (gen !== srcGen || destroyed) return;                 // a later source wins
@@ -556,7 +518,6 @@ export function createGlass(canvas, options = {}) {
   function destroy() {
     if (destroyed) return;
     destroyed = true; srcGen++;
-    cancelLiveWait?.();
     canvas.removeEventListener('webglcontextlost', onLost);
     canvas.removeEventListener('webglcontextrestored', onRestored);
     freeGL();

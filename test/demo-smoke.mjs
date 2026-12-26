@@ -148,6 +148,8 @@ try {
   });
   check('quick start: a loading <img> is awaited and drawn', !qs.completeBefore && qs.drew && qs.imgSrc === '640,480');
   check('an OffscreenCanvas source draws', qs.offDrew && qs.offSrc === '300,200');
+
+  // The page and broken-image cases guard behavior that already works on main.
   for (const iframe of [false, true]) {
     const images = await page.evaluate(async iframe => {
       const { createGlass } = await import('/src/index.js');
@@ -159,180 +161,41 @@ try {
       const img = new ImageType();
       img.src = URL.createObjectURL(await new Promise(resolve => src.toBlob(resolve)));
       const loading = !img.complete;
-      await g.setSource(img, { live: true });
-      const ready = img.naturalWidth === 96 && g.info.live && g.render() && g.info.source?.join() === [src.width, src.height].join();
+      const loaded = await g.setSource(img).then(() => true, () => false);
+      const ready = loaded && img.naturalWidth === 96 && !g.info.live && g.render() &&
+        g.info.source?.join() === [src.width, src.height].join();
       URL.revokeObjectURL(img.src);
-      const broken = new ImageType();
+      const broken = new ImageType(96, 48);
       broken.src = 'data:image/png;base64,AAAA';
-      const rejected = await g.setSource(broken, { live: true }).then(() => false, () => true);
-      const late = new ImageType();
-      late.src = '/missing-live.png';
-      const pending = g.setSource(late, { live: true }).then(() => true, () => false);
-      await g.setSource(null);
-      const cleared = await pending && !g.info.source && !g.info.live && !g.render();
+      const rejected = await g.setSource(broken).then(() => false, () => true);
       g.destroy(); if (frame) frame.remove();
-      return { loading, ready, rejected, cleared };
+      return { loading, ready, rejected };
     }, iframe);
     const where = iframe ? 'iframe' : 'page';
-    check(`a loading live image from the ${where} is drawable when setSource resolves`, images.loading && images.ready);
-    check(`a broken live image from the ${where} rejects`, images.rejected);
-    // Guard for main's handling of a clear during image loading.
-    check(`clearing a pending live image from the ${where} wins`, images.cleared);
+    check(`a loading still image from the ${where} is drawable when setSource resolves`, images.loading && images.ready);
+    check(`a broken still image from the ${where} rejects`, images.rejected);
   }
 
-  const liveImages = await page.evaluate(async () => {
+  // Guard for main's handling of a 1 × 1 image whose natural dimensions round to zero at 2x.
+  const density = await page.evaluate(async () => {
     const { createGlass } = await import('/src/index.js');
-    const src = document.createElement('canvas');
-    src.width = 80; src.height = 40;
-    const ctx = src.getContext('2d');
-    ctx.fillStyle = 'red'; ctx.fillRect(0, 0, 80, 40);
-    const good = new Image();
-    good.src = src.toDataURL(); await good.decode();
+    const ctx = document.createElement('canvas').getContext('2d');
+    ctx.canvas.width = ctx.canvas.height = 1;
+    ctx.fillStyle = 'red'; ctx.fillRect(0, 0, 1, 1);
+    const image = new Image(80, 40);
+    image.srcset = ctx.canvas.toDataURL() + ' 2x';
+    await image.decode();
     const g = createGlass(document.createElement('canvas'), { width: 80, height: 40, dpr: 1 });
+    const ready = g.setSource(image, { live: true });
+    const drawn = g.render();
     const gl = g.canvas.getContext('webgl2'), pixel = new Uint8Array(4);
-    function drawsRed() {
-      if (!g.render()) return false;
-      gl.readPixels(40, 20, 1, 1, gl.RGBA, gl.UNSIGNED_BYTE, pixel);
-      return pixel[0] > 200 && pixel[1] < 40;
-    }
-    const loading = new Image();
-    const inLoad = new Promise(resolve => { loading.onload = () => resolve(drawsRed()); });
-    // Keep decode pending until the load handler has sampled the first frame.
-    const decode = loading.decode.bind(loading);
-    loading.decode = () => inLoad.then(decode);
-    loading.src = URL.createObjectURL(await new Promise(resolve => src.toBlob(resolve)));
-    const ready = g.setSource(loading, { live: true });
-    const onload = await inLoad;
+    gl.readPixels(40, 20, 1, 1, gl.RGBA, gl.UNSIGNED_BYTE, pixel);
     await ready;
-    URL.revokeObjectURL(loading.src);
-
-    await g.setSource(null);
-    const missing = new Image();
-    const loaded = new Promise(resolve => {
-      missing.onerror = () => { missing.onerror = null; missing.src = good.src; };
-      missing.onload = resolve;
-    });
-    missing.src = '/missing-live.png';
-    const accepted = g.setSource(missing, { live: true }).then(() => true, () => false);
-    await loaded;
-    const fallback = drawsRed() && await accepted;
-
-    await g.setSource(null);
-    const pending = g.setSource(good, { live: true });
-    const immediate = drawsRed();
-    await Promise.resolve();
-
-    const still = new Image();
-    still.src = URL.createObjectURL(new Blob(['invalid'], { type: 'image/png' }));
-    const replacement = g.setSource(still);
-    const during = !still.complete && drawsRed();
-    const failed = await replacement.then(() => false, () => true);
-    const kept = failed && drawsRed();
-    URL.revokeObjectURL(still.src);
-    await pending;
-
-    await g.setSource(null);
-    ctx.fillStyle = 'blue'; ctx.fillRect(0, 0, 80, 40);
-    // Preload B so the browser actually switches to it before switching back.
-    const a = good.src, b = new Image();
-    b.src = src.toDataURL(); await b.decode();
-    const switched = g.setSource(good, { live: true }).then(() => true, () => false);
-    good.src = b.src;
-    good.src = a;
-    await good.decode();
-    const restored = await switched && drawsRed();
     g.destroy();
-    return { onload, fallback, immediate, during, kept, restored };
+    return { drawn, rgb: Array.from(pixel.slice(0, 3)) };
   });
-  // Guards for live image behavior that already works on main.
-  check('rendering a live image inside onload draws the picture', liveImages.onload);
-  check('a live image draws its fallback after a 404', liveImages.fallback);
-  check('a complete live image draws before awaiting setSource', liveImages.immediate);
-  check('the live picture stays visible while a still image loads and after it fails', liveImages.during && liveImages.kept);
-  check('switching a live image from A to B and back in one tick still draws A', liveImages.restored);
-
-  const replacements = await page.evaluate(async () => {
-    const { createGlass } = await import('/src/index.js');
-    const g = createGlass(document.createElement('canvas'), { width: 200, height: 100, dpr: 1, material: 'frosted' });
-    const gl = g.canvas.getContext('webgl2'), pixel = new Uint8Array(4);
-    function sample() {
-      g.render();
-      gl.readPixels(100, 50, 1, 1, gl.RGBA, gl.UNSIGNED_BYTE, pixel);
-      return { rgb: Array.from(pixel.slice(0, 3)), lum: g.info.meanLum, tone: g.info.tones[0] };
-    }
-    async function replaceWhite(width, color) {
-      const src = document.createElement('canvas');
-      src.width = width; src.height = 100;
-      const ctx = src.getContext('2d');
-      ctx.fillStyle = 'white'; ctx.fillRect(0, 0, width, 100);
-      const white = new Image();
-      white.src = src.toDataURL(); await white.decode();
-      await g.setSource(white, { live: true });
-      const before = sample();
-      ctx.fillStyle = color; ctx.fillRect(0, 0, width, 100);
-      const next = new Image(width, 100);
-      next.src = URL.createObjectURL(await new Promise(resolve => src.toBlob(resolve)));
-      const ready = g.setSource(next, { live: true });
-      const during = !next.complete && sample();
-      await Promise.all([ready, next.decode()]);
-      const after = sample();
-      URL.revokeObjectURL(next.src);
-      return { before, during, after };
-    }
-    const wide = await replaceWhite(4097, 'red');
-    g.setShapes([{ kind: 'circle', x: 100, y: 50, w: 48 }]);
-    const gray = await replaceWhite(200, '#777');
-    await new Promise(resolve => setTimeout(resolve, 550)); // brightness is sampled every 500 ms
-    const later = sample();
-
-    const broken = new Image(4097, 1);
-    await new Promise(resolve => { broken.onerror = resolve; broken.src = '/missing-large.png'; });
-    let failure;
-    try { failure = await g.setSource(broken, { live: true }).then(() => 'resolved', () => 'rejected'); }
-    catch (error) { failure = 'threw ' + error.name; }
-    g.destroy();
-    return { wide, gray, later, failure };
-  });
-  const { wide, gray, later, failure } = replacements;
-  // Guards for the picture and glass tones that main preserves during loading.
-  check('a 4097 px live image stays white until its replacement is ready',
-    [wide.before, wide.during].every(s => s && s.rgb.every(v => v > 250)) &&
-    wide.after.rgb[0] > 250 && wide.after.rgb[1] < 5 && wide.after.rgb[2] < 5,
-    `RGB ${wide.during.rgb} while loading, ${wide.after.rgb} after`);
-  check('a frosted circle stays light when white is replaced with gray',
-    gray.during.lum > 0.99 && [gray.after, later].every(s => s.tone === 0 && s.rgb.every(v => Math.abs(v - 157) <= 2)),
-    `RGB ${gray.after.rgb} on first draw, ${later.rgb} after resampling`);
-  check('the first frame of a same-size replacement measures its new brightness',
-    Math.abs(gray.after.lum - 0.184) < 0.01, 'brightness ' + gray.after.lum.toFixed(3));
-  check('an already broken 4097 × 1 live image rejects its promise', failure === 'rejected', failure);
-
-  // Guard for main's brightness when the same live image changes URL during a resize.
-  const resized = await page.evaluate(async () => {
-    const { createGlass } = await import('/src/index.js');
-    const g = createGlass(document.createElement('canvas'), { width: 100, height: 50, dpr: 1,
-      material: 'frosted', shapes: [{ kind: 'circle', x: 50, y: 25, w: 32 }] });
-    const ctx = document.createElement('canvas').getContext('2d'), image = new Image();
-    ctx.canvas.width = 100; ctx.canvas.height = 50;
-    ctx.fillStyle = 'white'; ctx.fillRect(0, 0, 100, 50);
-    image.src = ctx.canvas.toDataURL(); await image.decode();
-    await g.setSource(image, { live: true });
-    g.render();
-
-    ctx.fillStyle = 'black'; ctx.fillRect(0, 0, 100, 50);
-    image.src = URL.createObjectURL(await new Promise(resolve => ctx.canvas.toBlob(resolve)));
-    await Promise.resolve(); // Apply the new src before the blob finishes loading.
-    g.resize(110, 50);
-    const drawn = !image.complete && g.render();
-    const gl = g.canvas.getContext('webgl2'), pixel = new Uint8Array(4);
-    gl.readPixels(50, 25, 1, 1, gl.RGBA, gl.UNSIGNED_BYTE, pixel);
-    const result = { drawn, width: g.canvas.width, lum: g.info.meanLum, rgb: Array.from(pixel.slice(0, 3)) };
-    await image.decode(); URL.revokeObjectURL(image.src);
-    g.destroy();
-    return result;
-  });
-  check('resizing while a live image changes src keeps the frosted circle white',
-    resized.drawn && resized.width === 110 && resized.lum > 0.99 && resized.rgb.every(v => v > 250),
-    `brightness ${resized.lum}, RGB ${resized.rgb}`);
+  check('a decoded 2x live image draws red before awaiting setSource',
+    density.drawn && density.rgb[0] > 200 && density.rgb[1] < 40 && density.rgb[2] < 40, 'RGB ' + density.rgb.join(', '));
 
   const snapshot = await page.evaluate(async () => {
     const { createGlass } = await import('/src/index.js');
@@ -418,49 +281,6 @@ try {
   for (const [size, [before, after]] of [['8193×1', scaled.wide], ['1×8193', scaled.tall]]) {
     check(`resizing a live canvas to ${size} clears the old frame`, before > 200 && after < 10, `red ${before} -> ${after}`);
   }
-
-  // Hold the first srcset request open until widening the viewport selects a different image.
-  const responsive = await browser.newPage();
-  responsive.on('pageerror', e => errors.push(String(e)));
-  await responsive.setViewport({ width: 320, height: 400, deviceScaleFactor: 1 });
-  await responsive.goto(base + '/test/blank.html');
-  await responsive.setRequestInterception(true);
-  const first = request => request.url() === base + '/small.png';
-  responsive.on('request', request => { if (!first(request)) request.continue(); });
-  const requested = responsive.waitForRequest(first);
-  const replacement = responsive.evaluate(async () => {
-    const { createGlass } = await import('/src/index.js');
-    const g = createGlass(document.createElement('canvas'), { width: 64, height: 32 });
-    const src = document.createElement('canvas');
-    src.width = 80; src.height = 40;
-    const ctx = src.getContext('2d');
-    ctx.fillStyle = 'red'; ctx.fillRect(0, 0, 80, 40);
-    const url = URL.createObjectURL(await new Promise(resolve => src.toBlob(resolve)));
-    const invalid = URL.createObjectURL(new Blob(['invalid'], { type: 'image/png' }));
-    const other = createGlass(document.createElement('canvas'), { width: 64, height: 32 });
-    const img = document.body.appendChild(new Image()), bad = document.body.appendChild(new Image());
-    const loaded = new Promise(resolve => { img.onload = img.onerror = resolve; });
-    img.sizes = bad.sizes = '100vw';
-    img.srcset = '/small.png 320w, ' + url + ' 800w';
-    bad.srcset = '/small.png 320w, ' + invalid + ' 800w';
-    const accepted = g.setSource(img, { live: true }).then(() => true, () => false);
-    const failed = other.setSource(bad, { live: true }).then(() => false, () => bad.complete && !bad.naturalWidth);
-    await loaded;
-    const drawn = await accepted && g.info.live && g.render();
-    const gl = g.canvas.getContext('webgl2'), pixel = new Uint8Array(4);
-    gl.readPixels(32, 16, 1, 1, gl.RGBA, gl.UNSIGNED_BYTE, pixel);
-    const rejected = await Promise.race([failed, new Promise(resolve => setTimeout(() => resolve(false), 3000))]);
-    g.destroy(); other.destroy();
-    URL.revokeObjectURL(url); URL.revokeObjectURL(invalid);
-    return { red: drawn && pixel[0] > 200 && pixel[1] < 40, rejected };
-  });
-  await requested;
-  await responsive.setViewport({ width: 800, height: 400, deviceScaleFactor: 1 });
-  const { red, rejected } = await replacement;
-  // Guard for main's rendering of a valid replacement.
-  check('a live image draws its replacement when srcset changes during decode', red);
-  check('a broken srcset replacement rejects once it has finished loading', rejected);
-  await responsive.close();
 
   check('no page errors', errors.length === 0, errors.join(' | '));
 } finally {

@@ -41,7 +41,7 @@ Source: Lab 03 "Liquid glass", good-machines commit 4686091, `site/lab/liquid-gl
 ## Decisions not in the brief
 
 - **x and y are centres**, as in the lab (where springs and the shader use centres).
-- **`setSource` always returns a Promise**, so an `<img>` still loading can be awaited; a later call wins over an earlier one still decoding (the lab's `srcGen`).
+- **`setSource` waits for still images to decode** and rejects broken ones, including images from another window. A later call wins over an earlier one still decoding (the lab's `srcGen`).
 - **`setMaterial(object)` merges onto the current settings**; with a `preset` key it starts from that preset. Values go through the lab's `coerce`, so wrong types are ignored and numbers are clamped to the `PARAMS` ranges.
 - **Per-shape `material`** resolves against the scene's settings, and the four scene-only keys always come from the scene, as in the lab.
 - **`destroy()` keeps the WebGL context** so React StrictMode's remount works on the same canvas; check:pixels and check:react cover it.
@@ -84,10 +84,8 @@ Guards that ran with each scene: the glass changes 15.6 to 19.9% of the frame ag
 - A canvas without a CSS size can keep growing on high-density screens, and this known issue remains open.
 - When the pixel ratio changes, prop effects use only the current renderer and ignore cancelled source loads.
 - `setSource()` reads `live` at call time so reusing the options object cannot change a pending source.
-- `setSource()` attaches a live element immediately, so `render()` can draw it from `onload` or follow a new URL on the same image. Only the promise waits for a loading image. A later source or `destroy()` resolves that promise quietly.
-- Frame uploads and brightness measurements both skip live images that are loading or lack either natural dimension. This preserves the previous picture and brightness grid during a resize, even when the same image changes its URL. After a skipped upload, the first drawable frame refreshes the brightness even when the dimensions match.
+- With `live: true`, `setSource()` can resolve while an image is still loading or after it has failed, a known open limitation.
 - As before, a damaged image file that keeps its dimensions can draw black without an error, and this known limitation remains open.
-- If decoding fails, the promise gives `onerror` a chance to set a fallback before checking the image again. It follows `srcset` changes even when a failed replacement sends no error event.
-- Scaled live frames and the brightness grid clear the previous frame before drawing with the original smoothing settings. This keeps transparent pixels clear and preserves the first frame’s brightness. Both scaled dimensions stay at least one pixel, even for an 8193 × 1 or 1 × 8193 source.
+- Before drawing a canvas or video into the scaled copy or brightness grid, the renderer clears the destination so transparent pixels replace the old frame. The smoothing settings stay the same. Both scaled dimensions stay at least one pixel, even for an 8193 × 1 or 1 × 8193 source.
 - After a stage resize, the demo brings the card and its spring target inside the new bounds. It omits the capsule when there is no room for it.
 - A motion preference change rebuilds only a built-in background. An uploaded image stays in place and an uploaded video pauses or resumes on the same element.
