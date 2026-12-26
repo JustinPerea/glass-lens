@@ -57,183 +57,6 @@ export function resolveMaterial(m, base = PRESETS[0].p) {
   return out;
 }
 
-// A canvas uses the same attributes for its natural size and drawing buffer.
-// Keep the author's attributes for measuring, even across React updates. A
-// low-priority rule supplies the natural size while the buffer holds device px.
-function canvasLayout(canvas) {
-  const axes = ['width', 'height'];
-  const attrs = {}, pinned = {};
-  const root = canvas.getRootNode();
-  const scope = root.host ? root : canvas.ownerDocument;
-  const marker = canvas.dataset.glassLensSize;
-  // An element inserted into a shadow root changes :first-child, :last-child
-  // and :only-child. Adopt the rule without adding any siblings to the page.
-  const view = canvas.ownerDocument.defaultView;
-  const sheet = view && scope.adoptedStyleSheets && new view.CSSStyleSheet();
-  let hints;
-  if (sheet) {
-    // Reserve the selector on the sheet even before the canvas is connected.
-    // Independent copies of the library share the symbol in this tree.
-    const key = Symbol.for('glass-lens.size');
-    let id = 1;
-    while (scope.adoptedStyleSheets.some(s => s[key] === id) ||
-           scope.querySelector(`[data-glass-lens-size="${id}"]`)) id++;
-    sheet[key] = id;
-    sheet.replaceSync(`@layer { :where(canvas[data-glass-lens-size="${id}"]) {} }`);
-    hints = sheet.cssRules[0]?.cssRules?.[0]?.style;
-    if (hints) {
-      scope.adoptedStyleSheets = [sheet, ...scope.adoptedStyleSheets];
-      canvas.dataset.glassLensSize = id;
-    }
-  }
-  let measured, cssSize, ratio;
-
-  function remember(axis) { attrs[axis] = canvas.getAttribute(axis); }
-  axes.forEach(remember);
-  function changed(records) {
-    const dimensions = records.filter(r => r.target === canvas && axes.includes(r.attributeName));
-    if (!dimensions.length) {
-      // Also check on resize() with no records. A media query or a CSSOM
-      // edit can change the page's rules without touching the DOM.
-      if (measured && hints) updateHints();
-      return;
-    }
-    for (const record of dimensions) remember(record.attributeName);
-    // Expose the new natural box to ResizeObserver even before resize() runs.
-    measured = null;
-    restore();
-  }
-  const observer = new MutationObserver(changed);
-  // Observe the ancestor chain. A selector can change the page's minimum
-  // or ratio while the old hint still keeps the box from changing size.
-  for (let node = canvas; node; node = node.parentElement || node.parentNode?.host) {
-    observer.observe(node, { attributes: true });
-  }
-
-  // Changing the text of an existing stylesheet can also replace a hint.
-  if (hints) {
-    for (const { ownerNode } of scope.styleSheets) {
-      if (ownerNode?.localName === 'style') {
-        observer.observe(ownerNode, { childList: true, characterData: true, subtree: true });
-      }
-    }
-  }
-
-  function restore() {
-    if (hints) hints.cssText = '';
-    for (const axis of axes) {
-      if (pinned[axis]) {
-        // A new inline style or resize() owns this axis once it replaces
-        // our fallback. Never restore an older value over that change.
-        const { value, priority, applied } = pinned[axis];
-        if (canvas.style[axis] === applied && canvas.style.getPropertyPriority(axis) === 'important') {
-          canvas.style.setProperty(axis, value, priority);
-        }
-        delete pinned[axis];
-      }
-      if (canvas.getAttribute(axis) === attrs[axis]) continue;
-      if (attrs[axis] == null) canvas.removeAttribute(axis);
-      else canvas.setAttribute(axis, attrs[axis]);
-    }
-    observer.takeRecords();
-  }
-
-  function updateHints() {
-    // Adopted rules come after the page's CSS layers. Read the page's
-    // ratio and minimum without our hints before filling in either one.
-    hints.aspectRatio = hints.flexShrink = hints.minWidth = hints.minHeight = '';
-    const css = getComputedStyle(canvas);
-    // Width and height attributes contribute 'auto w / h' using device px.
-    if (css.aspectRatio.startsWith('auto')) hints.aspectRatio = ratio;
-
-    // Size containment drops a flex item's automatic minimum.
-    const container = canvas.parentElement || root.host;
-    const parent = container && getComputedStyle(container);
-    if (!parent?.display.endsWith('flex')) return;
-    const column = parent.flexDirection.startsWith('column');
-    const limit = column ? css.minHeight : css.minWidth;
-    if (limit !== 'auto' || !['visible', 'clip'].includes(css.overflow)) return;
-    // Clamp the intrinsic minimum in CSS. Preserving percentages lets the
-    // box change before ResizeObserver runs, without a second resize.
-    const axis = column ? 'height' : 'width';
-    const max = column ? css.maxHeight : css.maxWidth;
-    const size = canvas.computedStyleMap?.().get(axis);
-    const minimum = column ? 'minHeight' : 'minWidth';
-    if (size) {
-      const limits = [size.toString(), max].filter(v => v !== 'auto' && v !== 'none');
-      hints[minimum] = limits.length
-        ? `calc-size(min-content, min(size, ${limits.join(', ')}))`
-        : 'min-content';
-    }
-    // Without Typed OM or calc-size(), check the result against the native box below.
-    if (!hints[minimum]) hints.flexShrink = '0';
-  }
-
-  function matches() {
-    const box = canvas.getBoundingClientRect();
-    return box.width === measured.width && box.height === measured.height;
-  }
-
-  function measure() {
-    changed(observer.takeRecords());
-    if (measured && matches()) return measured;
-    // Resolve the page's dimensions with the original attributes. Rewriting
-    // them on unchanged sizes would clear a still frame.
-    restore();
-    measured = canvas.getBoundingClientRect();
-    // A CSS width can exclude the padding and border in the layout box.
-    const css = getComputedStyle(canvas);
-    cssSize = { width: css.width, height: css.height };
-    if (hints) {
-      const { width, height } = canvas;
-      hints.containerType = 'size';
-      hints.containIntrinsicSize = `${width}px ${height}px`;
-      // The natural ratio applies to the content, even under border-box.
-      ratio = `auto ${width} / ${height}`;
-      updateHints();
-    }
-    return measured;
-  }
-
-  function afterResize() {
-    observer.takeRecords(); // Ignore only the renderer's own buffer writes.
-    if (!measured || matches()) return;
-    if (hints) {
-      if (hints.flexShrink || hints.minWidth || hints.minHeight) {
-        hints.flexShrink = hints.minWidth = hints.minHeight = '';
-        if (matches()) return;
-      }
-      // If the page sets flex-shrink, restore the missing minimum on
-      // just the affected axis. Leave room for a growing flex item.
-      const box = canvas.getBoundingClientRect();
-      if (box.width < measured.width) hints.minWidth = cssSize.width;
-      if (box.height < measured.height) hints.minHeight = cssSize.height;
-      if (matches()) return;
-      for (const axis of axes) hints[axis] = cssSize[axis];
-    }
-    // If page rules block containment, isolate only axes still feeding back.
-    for (const axis of axes) {
-      if (canvas.getBoundingClientRect()[axis] === measured[axis]) continue;
-      const value = canvas.style[axis], priority = canvas.style.getPropertyPriority(axis);
-      canvas.style.setProperty(axis, cssSize[axis], 'important');
-      pinned[axis] = { value, priority, applied: canvas.style[axis] };
-    }
-    measured = null;
-  }
-
-  function destroy() {
-    changed(observer.takeRecords());
-    observer.disconnect();
-    restore();
-    if (hints) {
-      if (marker == null) delete canvas.dataset.glassLensSize;
-      else canvas.dataset.glassLensSize = marker;
-      scope.adoptedStyleSheets = scope.adoptedStyleSheets.filter(s => s !== sheet);
-    }
-  }
-  return { measure, afterResize, destroy };
-}
-
 /**
  * Creates a glass renderer on `canvas` (which it owns: it draws the source and the glass).
  * Throws an Error with code 'ERR_NO_WEBGL2' when WebGL2 isn't available.
@@ -254,7 +77,7 @@ export function createGlass(canvas, options = {}) {
 
   // ---- State (lab: these were page globals; here they belong to one renderer) ----
   const params = Object.assign({}, PRESETS[0].p);
-  let W = 1, H = 1, dpr = 1, sizeOpt = { w: options.width, h: options.height }, dprOpt = options.dpr;
+  let W = 1, H = 1, dpr = 1, dprOpt = options.dpr;
   // lab: the camera is fixed at zoom 1, centred. The lab's zoom terms are kept in the packing.
   const cam = { z: { x: 1 }, x: { x: 0.5 }, y: { x: 0.5 } };
   const scroll = { x: 0, y: 0 };   // lab: hands-free scrolling is left out; the offset stays 0
@@ -641,24 +464,27 @@ export function createGlass(canvas, options = {}) {
   }
 
   // ---- Size ----
+  const size = { width: options.width, height: options.height }, pinned = {};
   function resize(width, height) {
-    if (width != null) sizeOpt.w = width;
-    if (height != null) sizeOpt.h = height;
-    // Once both axes are explicit, release automatic sizing before writing
-    // the caller's styles, just as when both sizes are supplied at creation.
-    if (layout && sizeOpt.w != null && sizeOpt.h != null) {
-      layout.destroy();
-      layout = null;
-    }
-    if (sizeOpt.w != null) canvas.style.width = Math.max(1, sizeOpt.w) + 'px';
-    if (sizeOpt.h != null) canvas.style.height = Math.max(1, sizeOpt.h) + 'px';
-    const box = layout?.measure();
-    W = Math.max(1, sizeOpt.w ?? box.width); H = Math.max(1, sizeOpt.h ?? box.height);
+    if (width != null) size.width = width;
+    if (height != null) size.height = height;
+    if (size.width != null) canvas.style.width = Math.max(1, size.width) + 'px';
+    if (size.height != null) canvas.style.height = Math.max(1, size.height) + 'px';
+    const before = (size.width == null || size.height == null) && canvas.getBoundingClientRect();
+    W = Math.max(1, size.width ?? before.width); H = Math.max(1, size.height ?? before.height);
     dpr = dprOpt ?? Math.min((typeof window !== 'undefined' && window.devicePixelRatio) || 1, 2);
     const cw = Math.round(W * dpr), ch = Math.round(H * dpr);
-    if (cw !== canvas.width) canvas.width = cw;
-    if (ch !== canvas.height) canvas.height = ch;
-    layout?.afterResize();
+    if (cw !== canvas.width || ch !== canvas.height) {
+      const old = before && { width: canvas.getAttribute('width'), height: canvas.getAttribute('height') };
+      canvas.width = cw; canvas.height = ch;
+      // Only hold an automatic dimension if the buffer write changed its layout.
+      const after = before && canvas.getBoundingClientRect();
+      if (before) for (const axis of ['width', 'height']) {
+        if (size[axis] != null || Math.abs(after[axis] - before[axis]) <= 1) continue;
+        pinned[axis] ??= [canvas.style[axis], canvas.style.getPropertyPriority(axis), old[axis]];
+        canvas.style[axis] = before[axis] + 'px';
+      }
+    }
     cam.x.x = W / 2; cam.y.x = H / 2;
     sceneStale = true;
     buildLum(); measureTones();
@@ -701,21 +527,25 @@ export function createGlass(canvas, options = {}) {
     canvas.removeEventListener('webglcontextlost', onLost);
     canvas.removeEventListener('webglcontextrestored', onRestored);
     freeGL();
-    layout?.destroy();
+    // Restore the natural size too, for a StrictMode remount on this canvas.
+    for (const [axis, [value, priority, attr]] of Object.entries(pinned)) {
+      canvas.style.setProperty(axis, value, priority);
+      if (attr == null) canvas.removeAttribute(axis);
+      else canvas.setAttribute(axis, attr);
+    }
     // The context itself is left alive: getContext returns it again for the same canvas,
     // so a new createGlass on this canvas (React StrictMode remounts) works.
     fb = {}; progs = null; quad = null; imgTex = null; img = null; ownImg = null; live = null; shapes = [];
   }
 
-  // Validate before installing any sizing rules or context listeners.
+  // Validate before resizing or installing context listeners.
   if (options.material != null) setMaterial(options.material);
   if (options.shapes) setShapes(options.shapes);
-  let layout, ready;
+  let ready;
   try {
     initGL();
     canvas.addEventListener('webglcontextlost', onLost);
     canvas.addEventListener('webglcontextrestored', onRestored);
-    if (sizeOpt.w == null || sizeOpt.h == null) layout = canvasLayout(canvas);
     resize();
     ready = options.source != null ? setSource(options.source) : Promise.resolve();
   } catch (error) {

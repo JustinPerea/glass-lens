@@ -89,6 +89,8 @@ Throws an `Error` with `code: 'ERR_NO_WEBGL2'` when the browser has no WebGL2. C
 | `width`, `height` | the canvas's layout box | CSS size in px. When given, the canvas's `style.width/height` are set to match |
 | `dpr` | `min(devicePixelRatio, 2)` | Device px per CSS px. The backing size is `round(width × dpr)` by `round(height × dpr)` |
 
+A canvas without a CSS size keeps its starting size on high-density screens, so give it a CSS size to make it responsive.
+
 Returns an object with:
 
 - **`setSource(src, { live }?)`** → `Promise`. `src` is an `HTMLImageElement`, `HTMLVideoElement`, `HTMLCanvasElement`, `OffscreenCanvas` or `ImageBitmap`, or `null` to clear it. Images still loading are awaited. Stills are copied once (capped at 4096 px on the long side, transparency flattened onto `#F4F1E9`, as in the lab). Videos, and any source passed with `{ live: true }`, are uploaded again on each `render()` (a video only when its frame changed). The source is cover-fitted to the canvas. If you call `setSource` again before an earlier image finishes decoding, the later call wins.
