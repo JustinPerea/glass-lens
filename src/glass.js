@@ -465,6 +465,7 @@ export function createGlass(canvas, options = {}) {
 
   // ---- Size ----
   const size = { width: options.width, height: options.height }, pinned = {};
+  let lastBuffer;
   function resize(width, height) {
     if (width != null) size.width = width;
     if (height != null) size.height = height;
@@ -475,8 +476,13 @@ export function createGlass(canvas, options = {}) {
     dpr = dprOpt ?? Math.min((typeof window !== 'undefined' && window.devicePixelRatio) || 1, 2);
     const cw = Math.round(W * dpr), ch = Math.round(H * dpr);
     if (cw !== canvas.width || ch !== canvas.height) {
-      const old = before && { width: canvas.getAttribute('width'), height: canvas.getAttribute('height') };
+      const old = { width: canvas.getAttribute('width'), height: canvas.getAttribute('height') };
+      // A resize can run between React writing the attributes and cleanup.
+      for (const [axis, pin] of Object.entries(pinned)) {
+        if (old[axis] !== String(lastBuffer[axis])) pin.attr = old[axis];
+      }
       canvas.width = cw; canvas.height = ch;
+      lastBuffer = { width: cw, height: ch };
       // Only hold an automatic dimension if the buffer write changed its layout.
       const after = before && canvas.getBoundingClientRect();
       if (before) for (const axis of ['width', 'height']) {
@@ -528,11 +534,12 @@ export function createGlass(canvas, options = {}) {
     canvas.removeEventListener('webglcontextlost', onLost);
     canvas.removeEventListener('webglcontextrestored', onRestored);
     freeGL();
-    // Keep later CSS edits, but restore the natural size for a StrictMode remount.
+    // Undo only our own sizes. React may have written new attributes before cleanup.
     for (const [axis, { value, priority, attr, applied }] of Object.entries(pinned)) {
       if (canvas.style[axis] === applied && !canvas.style.getPropertyPriority(axis)) {
         canvas.style.setProperty(axis, value, priority);
       }
+      if (canvas.getAttribute(axis) !== String(lastBuffer[axis])) continue;
       if (attr == null) canvas.removeAttribute(axis);
       else canvas.setAttribute(axis, attr);
     }

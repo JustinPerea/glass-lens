@@ -110,6 +110,12 @@ try {
   check('changing DPR preserves the CSS size supplied after mount',
     cssSizes[0] === '120,80,240,160' && cssSizes[1] === '120,80,120,80', cssSizes.join(' -> '));
 
+  const newSize = await still.evaluate(async ({ show }) => {
+    await show({ key: 'dimensions', dpr: 2, width: 100, height: 50 });
+    return show({ key: 'dimensions', dpr: 1, width: 120, height: 80, style: { width: '120px' } });
+  });
+  check('new canvas dimensions survive a simultaneous DPR change', newSize === '120,80,120,80', newSize);
+
   const refSize = await still.evaluate(async ({ show, ref }) => {
     await show({ key: 'ref', dpr: 1, width: 100, height: 50 });
     const { style } = ref.current.canvas;
@@ -128,6 +134,9 @@ try {
   check('toBlob through the ref', r.png === 'image/png');
   check('changing DPR and source together draws without reporting an error', r.updated && !r.errs.length, r.errs.join(' | '));
   check('unmount clears the ref', r.after === null);
+
+  // Release the earlier canvases before reaching Chromium's WebGL context limit.
+  await page.reload();
 
   // Bound any regression before a resize observer can allocate larger buffers.
   for (const dpr of [1, 2, 3]) {
