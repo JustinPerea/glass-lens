@@ -280,6 +280,45 @@ try {
   check('toBlob through the ref', r.png === 'image/png');
   check('changing DPR and source together draws without reporting an error', r.updated && !r.errs.length, r.errs.join(' | '));
   check('unmount clears the ref', r.after === null);
+  // Exercise layout changes in a fresh document with its own stylesheets.
+  await page.goto(`${base}/test/react.html`, { waitUntil: 'load' });
+  const ancestor = await page.evaluate(async () => {
+    const { GlassCanvas } = await import('/src/react.js');
+    const host = document.getElementById('root'), root = ReactDOM.createRoot(host);
+    const css = document.head.appendChild(document.createElement('style'));
+    css.textContent = `
+      #root { display:flex; width:200px }
+      .compact canvas { min-width:0 }
+      .capped canvas { flex-basis:100px; max-width:100% }
+    `;
+    const g = await new Promise(resolve => {
+      root.render(React.createElement(GlassCanvas, { dpr: 1, ref: instance => { if (instance) resolve(instance); } }));
+    });
+    async function size() {
+      await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+      const { canvas: c, info } = g;
+      return [c.clientWidth, c.clientHeight, info.width, info.height, c.width, c.height].join();
+    }
+    // ResizeObserver loop events can be reported directly to the window.
+    const errors = [], onError = event => errors.push(event.message);
+    window.addEventListener('error', onError);
+    const initial = await size();
+    host.classList.add('compact');
+    const automatic = await size();
+    g.resize();
+    const manual = await size();
+    host.className = 'capped';
+    const capped = await size();
+    host.style.width = '160px';
+    const narrowed = await size();
+    window.removeEventListener('error', onError);
+    root.unmount(); host.className = ''; host.style.width = ''; css.remove();
+    return { errors, sizes: [initial, automatic, manual, capped, narrowed] };
+  });
+  check('a parent class can let glass shrink without a manual resize',
+    !ancestor.errors.length && [300, 200, 200, 200, 160].every((w, i) =>
+      ancestor.sizes[i] === [w, w / 2, w, w / 2, w, w / 2].join()), JSON.stringify(ancestor));
+
   check('no errors', !r.errs.length && !errors.length, [...r.errs, ...errors].join(' | '));
 } finally {
   await close(browser); child.kill(); rmSync(tmp, { recursive: true, force: true });
