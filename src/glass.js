@@ -60,17 +60,21 @@ export function resolveMaterial(m, base = PRESETS[0].p) {
 // A canvas uses the same attributes for its natural size and drawing buffer.
 // Keep the author's attributes for measuring, even across React updates. A
 // low-priority rule supplies the natural size while the buffer holds device px.
-let nextCanvas = 0;
 function canvasLayout(canvas) {
   const axes = ['width', 'height'];
   const attrs = {}, pinned = {};
   const root = canvas.getRootNode();
+  const scope = root.host ? root : canvas.ownerDocument;
+  // Reserve the selector in the same tree as the rule. Other bundles and
+  // canvases mounted before insertion must see the same reservations.
+  let id = 1;
+  while (scope.querySelector(`[data-glass-lens-size="${id}"]`)) id++;
   // Layers take precedence in declaration order. Adopted sheets come after
   // the page's layers, even with a zero-specificity selector.
-  const id = ++nextCanvas;
   const style = canvas.ownerDocument.createElement('style');
   style.textContent = `@layer { :where(canvas[data-glass-lens-size="${id}"]) {} }`;
-  (root.host ? root : canvas.ownerDocument.head)?.prepend(style);
+  style.dataset.glassLensSize = id;
+  (root.host ? root : scope.head)?.prepend(style);
   // The page can insert other rules at index zero. Keep a reference to
   // our own declaration and leave the rest of the sheet active.
   const sheet = style.sheet, layer = sheet?.cssRules[0];
@@ -155,6 +159,7 @@ function canvasLayout(canvas) {
       if (index >= 0) sheet.deleteRule(index);
     }
     if (!sheet?.cssRules.length) style.remove();
+    else delete style.dataset.glassLensSize;
   }
   return { measure, afterResize, destroy };
 }

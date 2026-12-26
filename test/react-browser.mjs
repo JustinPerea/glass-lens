@@ -93,6 +93,30 @@ try {
   check('layered CSS keeps a square canvas responsive to its parent',
     [200, 400, 160].every((w, i) => responsive[i] === [w, w, w, w, 2 * w, 2 * w].join()), responsive.join(' -> '));
 
+  const independent = await page.evaluate(async () => {
+    // Separate module evaluations, as with two independently bundled components.
+    const first = await import('/src/glass.js?first'), second = await import('/src/glass.js?second');
+    const sheets = document.styleSheets.length;
+    function mount(lib, w, h) {
+      const c = document.body.appendChild(document.createElement('canvas'));
+      c.width = w; c.height = h;
+      return lib.createGlass(c, { dpr: 2 });
+    }
+    const a = mount(first, 100, 70), b = mount(second, 160, 80);
+    const size = g => [g.canvas.clientWidth, g.canvas.clientHeight, ...g.info.canvas].join();
+    const initial = [size(a), size(b)];
+    a.resize(); b.resize(); b.resize();
+    const resized = [size(a), size(b)];
+    a.destroy(); a.canvas.remove();
+    b.resize();
+    const alone = size(b);
+    b.destroy(); b.canvas.remove();
+    return { initial, resized, alone, clean: sheets === document.styleSheets.length };
+  });
+  check('independent library copies leave each other’s canvas sizes alone',
+    [independent.initial, independent.resized].every(pair => pair.join('|') === '100,70,200,140|160,80,320,160') &&
+    independent.alone === '160,80,320,160' && independent.clean, JSON.stringify(independent));
+
   const still = await page.evaluateHandle(async () => {
     const { GlassCanvas } = await import('/src/react.js');
     const root = ReactDOM.createRoot(document.getElementById('root'));
