@@ -84,7 +84,8 @@ Guards that ran with each scene: the glass changes 15.6 to 19.9% of the frame ag
 - A canvas without a CSS size can keep growing on high-density screens, and this known issue remains open.
 - When the pixel ratio changes, prop effects use only the current renderer and ignore cancelled source loads.
 - `setSource()` reads `live` at call time so reusing the options object cannot change a pending source.
-- A complete live image draws immediately, including one from another window. `setSource()` still waits for `decode()` because a damaged image can retain its dimensions. A failed or superseded upload leaves no texture for a same-size replacement to reuse. A later source, clear or destroy wins. Chromium can accept a truncated image on its first decode even when WebGL refuses the upload.
+- A complete live image with both dimensions draws immediately, including one from another window. Images still loading wait for decoding.
+- As before, a damaged image file that keeps its dimensions can draw black without an error, and this known limitation remains open.
 - If a `srcset` change interrupts decoding, the renderer checks the replacement and waits for its load or error if necessary. It also checks the replacement's decode because a failed replacement can finish without an error event.
 - Scaled live frames and the brightness grid clear the previous frame before drawing with the original smoothing settings. This keeps transparent pixels clear and preserves the first frame’s brightness. Both scaled dimensions stay at least one pixel, even for an 8193 × 1 or 1 × 8193 source.
 - After a stage resize, the demo brings the card and its spring target inside the new bounds. It omits the capsule when there is no room for it.

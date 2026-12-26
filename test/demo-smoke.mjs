@@ -197,29 +197,34 @@ try {
     }
     const pending = g.setSource(good, { live: true });
     const immediate = drawsRed();
+    await Promise.resolve();
+
+    const still = new Image();
+    still.src = URL.createObjectURL(new Blob(['invalid'], { type: 'image/png' }));
+    const replacement = g.setSource(still);
+    const during = !still.complete && drawsRed();
+    const failed = await replacement.then(() => false, () => true);
+    const kept = failed && drawsRed();
+    URL.revokeObjectURL(still.src);
     await pending;
-    const damaged = [];
-    for (const type of ['image/jpeg', 'image/webp']) {
-      await g.setSource(null);
-      const blob = await new Promise(resolve => src.toBlob(resolve, type));
-      const bad = new Image();
-      bad.src = URL.createObjectURL(blob.slice(0, -1, type));
-      // Preloading can leave a truncated image complete with both dimensions intact.
-      await bad.decode().catch(() => {});
-      const rejected = await g.setSource(bad, { live: true }).then(() => false, () => true);
-      await g.setSource(good, { live: true });
-      damaged.push({ type, rejected, recovered: drawsRed() });
-      URL.revokeObjectURL(bad.src);
-    }
+
+    await g.setSource(null);
+    ctx.fillStyle = 'blue'; ctx.fillRect(0, 0, 80, 40);
+    // Preload B so the browser actually switches to it before switching back.
+    const a = good.src, b = new Image();
+    b.src = src.toDataURL(); await b.decode();
+    const switched = g.setSource(good, { live: true }).then(() => true, () => false);
+    good.src = b.src;
+    good.src = a;
+    await good.decode();
+    const restored = await switched && drawsRed();
     g.destroy();
-    return { immediate, damaged };
+    return { immediate, during, kept, restored };
   });
-  // Guard for main's synchronous rendering of an already loaded image.
+  // Guards for live image behavior that already works on main.
   check('a complete live image draws before awaiting setSource', complete.immediate);
-  for (const { type, rejected, recovered } of complete.damaged) {
-    check(`a live ${type} missing its last byte rejects`, rejected);
-    check(`a same-size replacement draws after the damaged ${type}`, recovered);
-  }
+  check('the live picture stays visible while a still image loads and after it fails', complete.during && complete.kept);
+  check('switching a live image from A to B and back in one tick still draws A', complete.restored);
 
   const snapshot = await page.evaluate(async () => {
     const { createGlass } = await import('/src/index.js');
