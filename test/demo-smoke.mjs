@@ -37,10 +37,14 @@ try {
   check('the background moves', a !== b);
 
   const box = await page.evaluate(() => { const r = document.getElementById('glass').getBoundingClientRect(); return { x: r.left + scrollX, y: r.top + scrollY, w: r.width, h: r.height }; });
+  const waitForCard = () => page.waitForFunction(() => {
+    const { x, y } = window.demo.card;
+    return x.rest() && y.rest();
+  }, { timeout: 30000 });
   const c0 = await page.evaluate(() => [window.demo.card.x.x, window.demo.card.y.x]);
   await page.mouse.move(box.x + c0[0], box.y + c0[1]); await page.mouse.down();
   await page.mouse.move(box.x + c0[0] - 150, box.y + c0[1] + 60, { steps: 8 }); await page.mouse.up();
-  await new Promise(r => setTimeout(r, 1500));
+  await waitForCard();
   const c1 = await page.evaluate(() => [window.demo.card.x.x, window.demo.card.y.x]);
   check('dragging moves the card on its spring', Math.abs(c1[0] - (c0[0] - 150)) < 2 && Math.abs(c1[1] - (c0[1] + 60)) < 2, `${c0.map(Math.round)} -> ${c1.map(Math.round)}`);
 
@@ -68,7 +72,7 @@ try {
     await page.mouse.move(narrow.x, narrow.y); await page.mouse.down();
     const dx = narrow.target > 144 ? -30 : 30;
     await page.mouse.move(narrow.x + dx, narrow.y); await page.mouse.up();
-    await new Promise(resolve => setTimeout(resolve, 900));
+    await waitForCard();
     const x = await page.evaluate(() => window.demo.card.x.x);
     check('the card still moves after widening', Math.abs(x - narrow.target - dx) < 2, `${narrow.target} -> ${x}`);
   }
