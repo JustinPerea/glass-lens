@@ -86,7 +86,7 @@ function canvasLayout(canvas) {
       canvas.dataset.glassLensSize = id;
     }
   }
-  let measured, ratio;
+  let measured, cssSize, ratio;
 
   function remember(axis) { attrs[axis] = canvas.getAttribute(axis); }
   axes.forEach(remember);
@@ -123,8 +123,12 @@ function canvasLayout(canvas) {
     if (hints) hints.cssText = '';
     for (const axis of axes) {
       if (pinned[axis]) {
-        const [value, priority] = pinned[axis];
-        canvas.style.setProperty(axis, value, priority);
+        // A new inline style or resize() owns this axis once it replaces
+        // our fallback. Never restore an older value over that change.
+        const { value, priority, applied } = pinned[axis];
+        if (canvas.style[axis] === applied && canvas.style.getPropertyPriority(axis) === 'important') {
+          canvas.style.setProperty(axis, value, priority);
+        }
         delete pinned[axis];
       }
       if (canvas.getAttribute(axis) === attrs[axis]) continue;
@@ -177,6 +181,9 @@ function canvasLayout(canvas) {
     // them on unchanged sizes would clear a still frame.
     restore();
     measured = canvas.getBoundingClientRect();
+    // A CSS width can exclude the padding and border in the layout box.
+    const css = getComputedStyle(canvas);
+    cssSize = { width: css.width, height: css.height };
     if (hints) {
       const { width, height } = canvas;
       hints.containerType = 'size';
@@ -199,16 +206,17 @@ function canvasLayout(canvas) {
       // If the page sets flex-shrink, restore the missing minimum on
       // just the affected axis. Leave room for a growing flex item.
       const box = canvas.getBoundingClientRect();
-      if (box.width < measured.width) hints.minWidth = measured.width + 'px';
-      if (box.height < measured.height) hints.minHeight = measured.height + 'px';
+      if (box.width < measured.width) hints.minWidth = cssSize.width;
+      if (box.height < measured.height) hints.minHeight = cssSize.height;
       if (matches()) return;
-      for (const axis of axes) hints[axis] = measured[axis] + 'px';
+      for (const axis of axes) hints[axis] = cssSize[axis];
     }
     // If page rules block containment, isolate only axes still feeding back.
     for (const axis of axes) {
       if (canvas.getBoundingClientRect()[axis] === measured[axis]) continue;
-      pinned[axis] = [canvas.style[axis], canvas.style.getPropertyPriority(axis)];
-      canvas.style.setProperty(axis, measured[axis] + 'px', 'important');
+      const value = canvas.style[axis], priority = canvas.style.getPropertyPriority(axis);
+      canvas.style.setProperty(axis, cssSize[axis], 'important');
+      pinned[axis] = { value, priority, applied: canvas.style[axis] };
     }
     measured = null;
   }
@@ -635,6 +643,12 @@ export function createGlass(canvas, options = {}) {
   function resize(width, height) {
     if (width != null) sizeOpt.w = width;
     if (height != null) sizeOpt.h = height;
+    // Once both axes are explicit, release automatic sizing before writing
+    // the caller's styles, just as when both sizes are supplied at creation.
+    if (layout && sizeOpt.w != null && sizeOpt.h != null) {
+      layout.destroy();
+      layout = null;
+    }
     if (sizeOpt.w != null) canvas.style.width = Math.max(1, sizeOpt.w) + 'px';
     if (sizeOpt.h != null) canvas.style.height = Math.max(1, sizeOpt.h) + 'px';
     const box = layout?.measure();

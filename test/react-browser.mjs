@@ -346,6 +346,53 @@ try {
     shadow.initial === '180,90,180,90,360,180' && shadow.square === '180,180,180,180,360,360' &&
     shadow.stable && shadow.clean, JSON.stringify(shadow));
 
+  // Read the CSS content size, renderer coordinates and drawing buffer separately.
+  async function explicitSizes(mode) {
+    return page.evaluate(async mode => {
+      const { createGlass } = await import('/src/index.js');
+      if (mode === 'strict') {
+        const policy = document.createElement('meta');
+        policy.httpEquiv = 'Content-Security-Policy';
+        policy.content = "style-src 'self'";
+        document.head.appendChild(policy);
+      }
+      const host = document.body.appendChild(document.createElement('div'));
+      const c = host.appendChild(document.createElement('canvas'));
+      if (mode === 'border') {
+        host.style.cssText = 'display:flex; width:200px';
+        c.style.border = '2px solid';
+      }
+      // Force the fallback even in browsers supporting adopted stylesheets.
+      if (mode === 'fallback') c.style.cssText = 'container-type:normal; width:auto; height:auto';
+      const g = createGlass(c, { dpr: 2 });
+      function resize(w, h) {
+        g.resize(w, h);
+        return [c.clientWidth, c.clientHeight, g.info.width, g.info.height, c.width, c.height].join();
+      }
+      const sizes = [];
+      if (mode === 'fallback') {
+        g.resize(140);
+        sizes.push([c.clientWidth, g.info.width, c.width].join(), resize(undefined, 90));
+      } else {
+        sizes.push(resize(140, 90));
+      }
+      sizes.push(resize(280, 80), resize());
+      g.destroy(); host.remove();
+      return sizes;
+    }, mode);
+  }
+  const atDpr2 = (w, h) => [w, h, w, h, 2 * w, 2 * h].join();
+  const expected = [atDpr2(140, 90), atDpr2(280, 80), atDpr2(280, 80)].join('|');
+  const bordered = await explicitSizes('border');
+  check('explicit resizing replaces automatic sizing in a bordered flex row',
+    bordered.join('|') === expected, bordered.join(' -> '));
+  const fallback = await explicitSizes('fallback');
+  check('changing one axis at a time replaces temporary inline sizes',
+    fallback.join('|') === '140,140,280|' + expected, fallback.join(' -> '));
+  const strict = await explicitSizes('strict');
+  check('explicit resizing works when inline stylesheets are blocked',
+    strict.join('|') === expected, strict.join(' -> '));
+
   check('no errors', !r.errs.length && !errors.length, [...r.errs, ...errors].join(' | '));
 } finally {
   await close(browser); child.kill(); rmSync(tmp, { recursive: true, force: true });
