@@ -73,7 +73,7 @@ Guards that ran with each scene: the glass changes 15.6 to 19.9% of the frame ag
 
 - Any browser other than headless Chrome 158 on macOS, any other GPU, any phone.
 - The lab's exact Type sample in the pixel check: it uses Figtree from Google Fonts, which the check blocks, so the fixture is a separate canvas drawing.
-- Sources larger than 4096 px through the scaled path.
+- Scaled sources over 4096 px other than the live canvas covered below.
 - A shape's `tone` override and `appear` below 1 (both are plain uniform values, but no check sets them).
 - React 19, and the React wrapper's `ResizeObserver` resizing.
 - Performance: no frame timing was measured. A live source rebuilds the scene cache and pyramid on every render, as in the lab.
@@ -88,3 +88,4 @@ Guards that ran with each scene: the glass changes 15.6 to 19.9% of the frame ag
 - A motion preference change rebuilds only a built-in background. An uploaded image stays in place and a video pauses or resumes using the same element and object URL. The demo check uses the file input for both and samples video frames across both changes.
 - During a DPR change, React state can briefly refer to the old renderer. Prop effects check the active ref before using it, and a cancelled source effect ignores both completion and failure. The StrictMode check changes source and DPR together and checks the replacement renderer and error callback.
 - Image readiness uses the element's local name because each window has its own image constructor. The demo check repeats the loading, broken and superseded image cases with a same-origin iframe.
+- The luminance grid and scaled upload now share one full-frame copy operation. Clearing a white live canvas clears its sampled brightness on the next measurement, so automatic tones follow the visible pixels.

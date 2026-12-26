@@ -297,7 +297,13 @@ export function createGlass(canvas, options = {}) {
     }
   }
 
-  // ---- Light or dark per shape, measured on a small copy of the image (lab, verbatim) ----
+  // Reused canvases must replace the whole frame, including transparent pixels.
+  function copyFrame(cx, source) {
+    cx.globalCompositeOperation = 'copy';
+    cx.drawImage(source, 0, 0, cx.canvas.width, cx.canvas.height);
+  }
+
+  // ---- Light or dark per shape, measured on a small copy of the image ----
   // The whole image is kept as a small grid of linear luminance. Lookups map world
   // points through the cover fit and the scroll offset (mirrored, like the texture).
   function buildLum() {
@@ -307,7 +313,7 @@ export function createGlass(canvas, options = {}) {
     if (lumCanvas.width !== lw || lumCanvas.height !== lh) { lumCanvas.width = lw; lumCanvas.height = lh; }
     const cx = lumCanvas.getContext('2d', { willReadFrequently: true });
     let data;
-    try { cx.imageSmoothingQuality = 'high'; cx.drawImage(img, 0, 0, lw, lh); data = cx.getImageData(0, 0, lw, lh).data; } catch (_) { return; }
+    try { cx.imageSmoothingQuality = 'high'; copyFrame(cx, img); data = cx.getImageData(0, 0, lw, lh).data; } catch (_) { return; }
     if (!lumLin || lumLin.length !== lw * lh) lumLin = new Float32Array(lw * lh);
     lumW = lw; lumH = lh;
     for (let i = 0, j = 0; i < lumLin.length; i++, j += 4) lumLin[i] = 0.2126 * LIN[data[j]] + 0.7152 * LIN[data[j + 1]] + 0.0722 * LIN[data[j + 2]];
@@ -379,9 +385,7 @@ export function createGlass(canvas, options = {}) {
       const k = m / Math.max(w, h); uw = Math.round(w * k); uh = Math.round(h * k);
       liveScale ||= document.createElement('canvas');
       if (liveScale.width !== uw || liveScale.height !== uh) { liveScale.width = uw; liveScale.height = uh; }
-      const cx = liveScale.getContext('2d');
-      cx.globalCompositeOperation = 'copy';  // Replace the previous frame, including transparent pixels.
-      cx.drawImage(el, 0, 0, uw, uh); src = liveScale;
+      copyFrame(liveScale.getContext('2d'), el); src = liveScale;
     }
     const resized = w !== imgW || h !== imgH;
     img = el; imgW = w; imgH = h;

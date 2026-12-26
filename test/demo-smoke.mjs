@@ -174,8 +174,17 @@ try {
     const src = document.createElement('canvas');
     src.width = 5120; src.height = 128;
     const ctx = src.getContext('2d');
-    ctx.fillStyle = 'red'; ctx.fillRect(0, 0, src.width, src.height);
+    ctx.fillStyle = 'white'; ctx.fillRect(0, 0, src.width, src.height);
     await g.setSource(src, { live: true });
+    g.setShapes([{ kind: 'circle', x: 64, y: 16, w: 24 }]);
+    const bright = g.info;
+    ctx.clearRect(0, 0, src.width, src.height);
+    await new Promise(resolve => setTimeout(resolve, 550)); // tone sampling interval is 500 ms
+    g.render();
+    const dark = g.info;
+
+    g.setShapes([]);
+    ctx.fillRect(0, 0, src.width, src.height);
     const gl = g.canvas.getContext('webgl2');
     const sample = () => {
       g.render();
@@ -187,9 +196,12 @@ try {
     ctx.clearRect(2400, 0, 320, src.height);
     const after = sample();
     g.destroy();
-    return { before, after };
+    return { before, after, bright, dark };
   });
   check('cleared pixels disappear from a scaled live canvas', scaled.before > 200 && scaled.after < 10, `red ${scaled.before} -> ${scaled.after}`);
+  check('automatic tone follows clearing a white live canvas',
+    scaled.bright.meanLum > 0.99 && scaled.bright.tones[0] === 0 && scaled.dark.tones[0] === 1 && scaled.dark.meanLum < 0.01,
+    `brightness ${scaled.bright.meanLum} -> ${scaled.dark.meanLum}`);
   check('no page errors', errors.length === 0, errors.join(' | '));
 } finally {
   await close(browser); child.kill(); rmSync(tmp, { recursive: true, force: true });
