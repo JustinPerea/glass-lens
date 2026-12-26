@@ -166,11 +166,10 @@ try {
       broken.src = 'data:image/png;base64,AAAA';
       const rejected = await g.setSource(broken, { live: true }).then(() => false, () => true);
       const late = new ImageType();
-      late.src = src.toDataURL();
-      const pending = g.setSource(late, { live: true });
+      late.src = '/missing-live.png';
+      const pending = g.setSource(late, { live: true }).then(() => true, () => false);
       await g.setSource(null);
-      await pending;
-      const cleared = !g.info.source && !g.info.live && !g.render();
+      const cleared = await pending && !g.info.source && !g.info.live && !g.render();
       g.destroy(); if (frame) frame.remove();
       return { loading, ready, rejected, cleared };
     }, iframe);
@@ -205,6 +204,17 @@ try {
     URL.revokeObjectURL(loading.src);
 
     await g.setSource(null);
+    const missing = new Image();
+    const loaded = new Promise(resolve => {
+      missing.onerror = () => { missing.onerror = null; missing.src = good.src; };
+      missing.onload = resolve;
+    });
+    missing.src = '/missing-live.png';
+    const accepted = g.setSource(missing, { live: true }).then(() => true, () => false);
+    await loaded;
+    const fallback = drawsRed() && await accepted;
+
+    await g.setSource(null);
     const pending = g.setSource(good, { live: true });
     const immediate = drawsRed();
     await Promise.resolve();
@@ -229,10 +239,11 @@ try {
     await good.decode();
     const restored = await switched && drawsRed();
     g.destroy();
-    return { onload, immediate, during, kept, restored };
+    return { onload, fallback, immediate, during, kept, restored };
   });
   // Guards for live image behavior that already works on main.
   check('rendering a live image inside onload draws the picture', liveImages.onload);
+  check('a live image draws its fallback after a 404', liveImages.fallback);
   check('a complete live image draws before awaiting setSource', liveImages.immediate);
   check('the live picture stays visible while a still image loads and after it fails', liveImages.during && liveImages.kept);
   check('switching a live image from A to B and back in one tick still draws A', liveImages.restored);

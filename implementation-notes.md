@@ -84,9 +84,9 @@ Guards that ran with each scene: the glass changes 15.6 to 19.9% of the frame ag
 - A canvas without a CSS size can keep growing on high-density screens, and this known issue remains open.
 - When the pixel ratio changes, prop effects use only the current renderer and ignore cancelled source loads.
 - `setSource()` reads `live` at call time so reusing the options object cannot change a pending source.
-- `setSource()` attaches a live element immediately, so `render()` can draw it from `onload` or follow a new URL on the same image. Only the promise waits for a loading image.
+- `setSource()` attaches a live element immediately, so `render()` can draw it from `onload` or follow a new URL on the same image. Only the promise waits for a loading image. A later source or `destroy()` resolves that promise quietly.
 - As before, a damaged image file that keeps its dimensions can draw black without an error, and this known limitation remains open.
-- If a `srcset` change interrupts decoding, the renderer checks the replacement and waits for its load or error if necessary. It also checks the replacement's decode because a failed replacement can finish without an error event.
+- If decoding fails, the promise gives `onerror` a chance to set a fallback before checking the image again. It follows `srcset` changes even when a failed replacement sends no error event.
 - Scaled live frames and the brightness grid clear the previous frame before drawing with the original smoothing settings. This keeps transparent pixels clear and preserves the first frame’s brightness. Both scaled dimensions stay at least one pixel, even for an 8193 × 1 or 1 × 8193 source.
 - After a stage resize, the demo brings the card and its spring target inside the new bounds. It omits the capsule when there is no room for it.
 - A motion preference change rebuilds only a built-in background. An uploaded image stays in place and an uploaded video pauses or resumes on the same element.

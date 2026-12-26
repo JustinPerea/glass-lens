@@ -407,36 +407,34 @@ export function createGlass(canvas, options = {}) {
     return true;
   }
 
-  // A srcset switch can reject decode() while the replacement image is still loading.
-  function waitForReplacement(image, error) {
+  let cancelLiveWait;
+  function waitForLiveImage(image) {
     return new Promise((resolve, reject) => {
-      let done = false;
-      function finish(event) {
-        done = true;
-        image.removeEventListener('load', finish);
-        image.removeEventListener('error', finish);
-        if (event?.type === 'error' || !image.naturalWidth || !image.naturalHeight) reject(error);
+      function finish(error) {
+        if (cancelLiveWait !== finish) return;
+        cancelLiveWait = null;
+        if (error) reject(error);
         else resolve();
       }
-      if (image.complete) return finish();
-      image.addEventListener('load', finish);
-      image.addEventListener('error', finish);
-      // A broken srcset replacement can finish without an error event. Follow
-      // further candidate switches without retrying in a tight promise loop.
-      function watchFailure() {
-        if (done) return;
-        if (image.complete) return finish();
-        image.decode().catch(() => {
-          if (image.complete) finish();
-          else requestAnimationFrame(watchFailure);
-        });
+      // decode() can reject before onerror sets a fallback. A srcset switch
+      // can also interrupt decoding, even without an error event.
+      function decode() {
+        image.decode().then(finish, error => setTimeout(waitForReplacement, 0, error));
       }
-      watchFailure();
+      function waitForReplacement(error) {
+        if (cancelLiveWait !== finish) return;
+        if (!image.complete) decode();
+        else if (image.naturalWidth && image.naturalHeight) finish();
+        else finish(error);
+      }
+      cancelLiveWait = finish;
+      decode();
     });
   }
 
   function setSource(src, opts = {}) {
     if (destroyed) return Promise.reject(new Error('glass-lens: this renderer was destroyed'));
+    cancelLiveWait?.();
     const gen = ++srcGen;
     if (src == null) { img = null; live = null; imgTex && gl.deleteTexture(imgTex); imgTex = null; imgTexW = imgTexH = 0; lumLin = null; return Promise.resolve(); }
     const isVideo = typeof HTMLVideoElement !== 'undefined' && src instanceof HTMLVideoElement;
@@ -449,7 +447,7 @@ export function createGlass(canvas, options = {}) {
     if (isVideo || opts.live) {
       useLive();
       if (!isImg || (src.complete && src.naturalWidth && src.naturalHeight)) return Promise.resolve();
-      return src.decode().catch(error => waitForReplacement(src, error));
+      return waitForLiveImage(src);
     }
     const ready = isImg && !(src.complete && src.naturalWidth) ? src.decode() : Promise.resolve();
     return ready.then(() => {
@@ -548,6 +546,7 @@ export function createGlass(canvas, options = {}) {
   function destroy() {
     if (destroyed) return;
     destroyed = true; srcGen++;
+    cancelLiveWait?.();
     canvas.removeEventListener('webglcontextlost', onLost);
     canvas.removeEventListener('webglcontextrestored', onRestored);
     freeGL();
