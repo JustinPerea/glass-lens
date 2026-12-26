@@ -299,7 +299,7 @@ export function createGlass(canvas, options = {}) {
 
   // Reused canvases must replace the whole frame, including transparent pixels.
   function copyFrame(cx, source) {
-    cx.globalCompositeOperation = 'copy';
+    cx.clearRect(0, 0, cx.canvas.width, cx.canvas.height);
     cx.drawImage(source, 0, 0, cx.canvas.width, cx.canvas.height);
   }
 

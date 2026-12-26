@@ -174,6 +174,27 @@ try {
     check(`a broken live image from the ${where} rejects`, images.rejected);
     check(`clearing a pending live image from the ${where} wins`, images.cleared);
   }
+  const circle = await page.evaluate(async () => {
+    const { createGlass } = await import('/src/index.js');
+    const { drawFixture } = await import('/test/fixture.js');
+    const image = new Image();
+    image.src = drawFixture().toDataURL();
+    await image.decode();
+    const g = createGlass(document.createElement('canvas'), { width: 640, height: 400, dpr: 1, material: 'frosted' });
+    await g.setSource(image, { live: true });
+    g.setShapes([{ kind: 'circle', x: 550, y: 220, w: 48 }]);
+    g.render();
+    // The center lies between four pixel centers. Sample all four in WebGL coordinates.
+    const gl = g.canvas.getContext('webgl2'), p = new Uint8Array(16);
+    gl.readPixels(549, 179, 2, 2, gl.RGBA, gl.UNSIGNED_BYTE, p);
+    const rgb = [0, 1, 2].map(i => Math.floor((p[i] + p[i + 4] + p[i + 8] + p[i + 12]) / 4));
+    const tone = g.info.tones[0];
+    g.destroy();
+    return { tone, rgb };
+  });
+  check('a frosted circle over the live fixture starts dark',
+    circle.tone === 1 && circle.rgb.join() === '68,74,77', 'RGB ' + circle.rgb.join(', '));
+
   const scaled = await page.evaluate(async () => {
     const { createGlass } = await import('/src/index.js');
     const g = createGlass(document.createElement('canvas'), { width: 128, height: 32 });
