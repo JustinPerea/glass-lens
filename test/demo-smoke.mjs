@@ -179,6 +179,48 @@ try {
     // Guard for main's handling of a clear during image loading.
     check(`clearing a pending live image from the ${where} wins`, images.cleared);
   }
+
+  const complete = await page.evaluate(async () => {
+    const { createGlass } = await import('/src/index.js');
+    const src = document.createElement('canvas');
+    src.width = 80; src.height = 40;
+    const ctx = src.getContext('2d');
+    ctx.fillStyle = 'red'; ctx.fillRect(0, 0, 80, 40);
+    const good = new Image();
+    good.src = src.toDataURL(); await good.decode();
+    const g = createGlass(document.createElement('canvas'), { width: 80, height: 40, dpr: 1 });
+    const gl = g.canvas.getContext('webgl2'), pixel = new Uint8Array(4);
+    function drawsRed() {
+      if (!g.render()) return false;
+      gl.readPixels(40, 20, 1, 1, gl.RGBA, gl.UNSIGNED_BYTE, pixel);
+      return pixel[0] > 200 && pixel[1] < 40;
+    }
+    const pending = g.setSource(good, { live: true });
+    const immediate = drawsRed();
+    await pending;
+    const damaged = [];
+    for (const type of ['image/jpeg', 'image/webp']) {
+      await g.setSource(null);
+      const blob = await new Promise(resolve => src.toBlob(resolve, type));
+      const bad = new Image();
+      bad.src = URL.createObjectURL(blob.slice(0, -1, type));
+      // Preloading can leave a truncated image complete with both dimensions intact.
+      await bad.decode().catch(() => {});
+      const rejected = await g.setSource(bad, { live: true }).then(() => false, () => true);
+      await g.setSource(good, { live: true });
+      damaged.push({ type, rejected, recovered: drawsRed() });
+      URL.revokeObjectURL(bad.src);
+    }
+    g.destroy();
+    return { immediate, damaged };
+  });
+  // Guard for main's synchronous rendering of an already loaded image.
+  check('a complete live image draws before awaiting setSource', complete.immediate);
+  for (const { type, rejected, recovered } of complete.damaged) {
+    check(`a live ${type} missing its last byte rejects`, rejected);
+    check(`a same-size replacement draws after the damaged ${type}`, recovered);
+  }
+
   const snapshot = await page.evaluate(async () => {
     const { createGlass } = await import('/src/index.js');
     const g = createGlass(document.createElement('canvas'), { width: 64, height: 32 });

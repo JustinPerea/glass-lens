@@ -408,7 +408,9 @@ export function createGlass(canvas, options = {}) {
   }
 
   // A srcset switch can reject decode() while the replacement image is still loading.
-  function waitForReplacement(image, error) {
+  function waitForReplacement(image, error, initialSrc) {
+    // A damaged image can retain its dimensions after decoding fails.
+    if (image.complete && image.currentSrc === initialSrc) throw error;
     return new Promise((resolve, reject) => {
       let done = false;
       function finish(event) {
@@ -438,7 +440,11 @@ export function createGlass(canvas, options = {}) {
   function setSource(src, opts = {}) {
     if (destroyed) return Promise.reject(new Error('glass-lens: this renderer was destroyed'));
     const gen = ++srcGen;
-    if (src == null) { img = null; live = null; imgTex && gl.deleteTexture(imgTex); imgTex = null; imgTexW = imgTexH = 0; lumLin = null; return Promise.resolve(); }
+    // An unverified upload may have left no storage for a same-size replacement.
+    if (src == null || live?.decoding) {
+      img = null; live = null; imgTex && gl.deleteTexture(imgTex); imgTex = null; imgTexW = imgTexH = 0; lumLin = null;
+      if (src == null) return Promise.resolve();
+    }
     const isVideo = typeof HTMLVideoElement !== 'undefined' && src instanceof HTMLVideoElement;
     const asLive = isVideo || opts.live;
     // An image from another window has a different HTMLImageElement constructor.
@@ -448,17 +454,26 @@ export function createGlass(canvas, options = {}) {
       if (!isVideo) uploadLive();
     }
     if (asLive && !isImg) { useLive(); return Promise.resolve(); }
-    let ready = Promise.resolve();
-    if (isImg && !(src.complete && src.naturalWidth)) {
-      ready = src.decode();
-      if (asLive) ready = ready.catch(error => waitForReplacement(src, error));
-    }
+    // A loaded live image can draw immediately, but its promise still checks decoding.
+    const immediate = asLive && src.complete && src.naturalWidth > 0 && src.naturalHeight > 0;
+    const initialSrc = immediate ? src.currentSrc : null;
+    if (immediate) { useLive(); live.decoding = true; }
+    let ready = isImg && (asLive || !src.complete || !src.naturalWidth) ? src.decode() : Promise.resolve();
+    if (asLive) ready = ready.catch(error => {
+      if (gen !== srcGen || destroyed) return;
+      return waitForReplacement(src, error, initialSrc);
+    });
     return ready.then(() => {
       if (gen !== srcGen || destroyed) return;                 // a later source wins
+      if (immediate) { live.decoding = false; return; }
       const [w, h] = sizeOf(src);
       if (!w || !h) throw new Error('glass-lens: the source has no pixels yet (an image that failed to load, or a zero-size canvas)');
       if (asLive) useLive();
       else useSource(src);
+    }, error => {
+      if (asLive && (gen !== srcGen || destroyed)) return;
+      if (immediate) setSource(null);
+      throw error;
     });
   }
 
