@@ -42,7 +42,8 @@ try {
     const src = drawFixture(800, 500), ref = createRef(), errs = [];
     const shapes1 = [{ kind: 'rect', x: 300, y: 200, w: 260, h: 160, r: 30 }];
     const root = window.ReactDOM.createRoot(document.getElementById('root'));
-    const draw = (shapes, material, source = src, dpr, live = false) => root.render(h(StrictMode, null, h(GlassCanvas, { ref, source, dpr, live, shapes, material, style: { width: 600, height: 400, display: 'block' }, onError: e => errs.push(String(e)) })));
+    const draw = (shapes, material, source = src, dpr, live = false, onError = e => errs.push(String(e))) =>
+      root.render(h(StrictMode, null, h(GlassCanvas, { ref, source, dpr, live, shapes, material, style: { width: 600, height: 400, display: 'block' }, onError })));
     const wait = ms => new Promise(r => setTimeout(r, ms));
     const sig = () => { const g = ref.current; g.render(); const c = g.canvas, gl = c.getContext('webgl2'); const p = new Uint8Array(4 * 400); gl.readPixels(300, c.height - 400, 400, 1, gl.RGBA, gl.UNSIGNED_BYTE, p); return Array.from(p).join(); };
     draw(shapes1, 'apple'); await wait(300);
@@ -72,8 +73,13 @@ try {
     ref.current.render();
     gl.readPixels(300, 200, 1, 1, gl.RGBA, gl.UNSIGNED_BYTE, pixel);
     const fallback = errs.length === previousErrors && pixel[0] > 200 && pixel[1] < 40;
+
+    const broken = new Image(4097, 1);
+    await new Promise(resolve => { broken.onerror = resolve; broken.src = '/missing-live.png'; });
+    const reported = new Promise(resolve => draw([], 'apple', broken, 1, true, e => resolve(e.name)));
+    const brokenError = await Promise.race([reported, wait(3000).then(() => 'timeout')]);
     root.unmount(); await wait(50);
-    return { canvases, info1, changed: s1 !== s2, mat, png: blob.type, updated, fallback, errs, after: ref.current };
+    return { canvases, info1, changed: s1 !== s2, mat, png: blob.type, updated, fallback, brokenError, errs, after: ref.current };
   });
   const priority = await page.evaluate(async () => {
     const { GlassCanvas } = await import('/src/react.js');
@@ -107,6 +113,7 @@ try {
   check('changing DPR and source together draws without reporting an error', r.updated, r.errs.join(' | '));
   // Guard for main's rendering of a fallback on the same image element.
   check('React draws the live fallback after a 404', missing && r.fallback);
+  check('React reports an already broken large image through onError', r.brokenError === 'EncodingError', r.brokenError);
   check('unmount clears the ref', r.after === null);
   check('no errors', !r.errs.length && !errors.length, [...r.errs, ...errors].join(' | '));
 } finally {

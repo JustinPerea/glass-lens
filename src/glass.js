@@ -378,7 +378,13 @@ export function createGlass(canvas, options = {}) {
   // lab (uploadVideo): frames bigger than the texture cap go through a scaled 2D canvas.
   let liveScale = null;
   function uploadLive() {
-    const el = live.el, [w, h] = sizeOf(el), m = maxSide();
+    const el = live.el;
+    // Width and height attributes can be set before the image has pixels.
+    if (el.localName === 'img' && (!el.complete || !el.naturalWidth || !el.naturalHeight)) {
+      lumAt = -Infinity; // Sample the first drawable frame even if the size is unchanged.
+      return false;
+    }
+    const [w, h] = sizeOf(el), m = maxSide();
     if (!w || !h) return false;
     let src = el, uw = w, uh = h;
     if (Math.max(w, h) > m) {

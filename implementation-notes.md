@@ -85,6 +85,7 @@ Guards that ran with each scene: the glass changes 15.6 to 19.9% of the frame ag
 - When the pixel ratio changes, prop effects use only the current renderer and ignore cancelled source loads.
 - `setSource()` reads `live` at call time so reusing the options object cannot change a pending source.
 - `setSource()` attaches a live element immediately, so `render()` can draw it from `onload` or follow a new URL on the same image. Only the promise waits for a loading image. A later source or `destroy()` resolves that promise quietly.
+- While a live image is loading or lacks either natural dimension, the previous picture and brightness grid stay in place. After a skipped upload, the first drawable frame refreshes the brightness even when the dimensions match.
 - As before, a damaged image file that keeps its dimensions can draw black without an error, and this known limitation remains open.
 - If decoding fails, the promise gives `onerror` a chance to set a fallback before checking the image again. It follows `srcset` changes even when a failed replacement sends no error event.
 - Scaled live frames and the brightness grid clear the previous frame before drawing with the original smoothing settings. This keeps transparent pixels clear and preserves the first frame’s brightness. Both scaled dimensions stay at least one pixel, even for an 8193 × 1 or 1 × 8193 source.

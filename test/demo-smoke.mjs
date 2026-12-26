@@ -251,6 +251,61 @@ try {
   check('the live picture stays visible while a still image loads and after it fails', liveImages.during && liveImages.kept);
   check('switching a live image from A to B and back in one tick still draws A', liveImages.restored);
 
+  const replacements = await page.evaluate(async () => {
+    const { createGlass } = await import('/src/index.js');
+    const g = createGlass(document.createElement('canvas'), { width: 200, height: 100, dpr: 1, material: 'frosted' });
+    const gl = g.canvas.getContext('webgl2'), pixel = new Uint8Array(4);
+    function sample() {
+      g.render();
+      gl.readPixels(100, 50, 1, 1, gl.RGBA, gl.UNSIGNED_BYTE, pixel);
+      return { rgb: Array.from(pixel.slice(0, 3)), lum: g.info.meanLum, tone: g.info.tones[0] };
+    }
+    async function replaceWhite(width, color) {
+      const src = document.createElement('canvas');
+      src.width = width; src.height = 100;
+      const ctx = src.getContext('2d');
+      ctx.fillStyle = 'white'; ctx.fillRect(0, 0, width, 100);
+      const white = new Image();
+      white.src = src.toDataURL(); await white.decode();
+      await g.setSource(white, { live: true });
+      const before = sample();
+      ctx.fillStyle = color; ctx.fillRect(0, 0, width, 100);
+      const next = new Image(width, 100);
+      next.src = URL.createObjectURL(await new Promise(resolve => src.toBlob(resolve)));
+      const ready = g.setSource(next, { live: true });
+      const during = !next.complete && sample();
+      await Promise.all([ready, next.decode()]);
+      const after = sample();
+      URL.revokeObjectURL(next.src);
+      return { before, during, after };
+    }
+    const wide = await replaceWhite(4097, 'red');
+    g.setShapes([{ kind: 'circle', x: 100, y: 50, w: 48 }]);
+    const gray = await replaceWhite(200, '#777');
+    await new Promise(resolve => setTimeout(resolve, 550)); // brightness is sampled every 500 ms
+    const later = sample();
+
+    const broken = new Image(4097, 1);
+    await new Promise(resolve => { broken.onerror = resolve; broken.src = '/missing-large.png'; });
+    let failure;
+    try { failure = await g.setSource(broken, { live: true }).then(() => 'resolved', () => 'rejected'); }
+    catch (error) { failure = 'threw ' + error.name; }
+    g.destroy();
+    return { wide, gray, later, failure };
+  });
+  const { wide, gray, later, failure } = replacements;
+  // Guards for the picture and glass tones that main preserves during loading.
+  check('a 4097 px live image stays white until its replacement is ready',
+    [wide.before, wide.during].every(s => s && s.rgb.every(v => v > 250)) &&
+    wide.after.rgb[0] > 250 && wide.after.rgb[1] < 5 && wide.after.rgb[2] < 5,
+    `RGB ${wide.during.rgb} while loading, ${wide.after.rgb} after`);
+  check('a frosted circle stays light when white is replaced with gray',
+    gray.during.lum > 0.99 && [gray.after, later].every(s => s.tone === 0 && s.rgb.every(v => Math.abs(v - 157) <= 2)),
+    `RGB ${gray.after.rgb} on first draw, ${later.rgb} after resampling`);
+  check('the first frame of a same-size replacement measures its new brightness',
+    Math.abs(gray.after.lum - 0.184) < 0.01, 'brightness ' + gray.after.lum.toFixed(3));
+  check('an already broken 4097 × 1 live image rejects its promise', failure === 'rejected', failure);
+
   const snapshot = await page.evaluate(async () => {
     const { createGlass } = await import('/src/index.js');
     const g = createGlass(document.createElement('canvas'), { width: 64, height: 32 });
