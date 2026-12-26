@@ -56,6 +56,31 @@ try {
     root.unmount(); await wait(50);
     return { canvases, info1, changed: s1 !== s2, mat, png: blob.type, updated, errs, after: ref.current };
   });
+  const layout = await page.evaluate(async () => {
+    const { createGlass } = await import('/src/index.js');
+    const sheet = document.head.appendChild(document.createElement('style'));
+    sheet.textContent = `
+      .paint { contain: paint !important }
+      .fixed { width: 240px; height: 90px }
+    `;
+    function measure(initial, next) {
+      const c = document.body.appendChild(document.createElement('canvas'));
+      c.className = initial;
+      const g = createGlass(c, { dpr: 2 });
+      c.className = next;
+      // Bound a possible resize loop to two callbacks.
+      g.resize(); g.resize();
+      const size = [c.clientWidth, c.clientHeight, c.width, c.height].join();
+      const contain = getComputedStyle(c).contain;
+      g.destroy(); c.remove();
+      return { size, contain };
+    }
+    const paint = measure('paint', 'paint'), removed = measure('fixed', '');
+    sheet.remove();
+    return { paint, removed };
+  });
+  check('an important paint rule cannot cause growth', layout.paint.size === '300,150,600,300' && layout.paint.contain.includes('paint'), layout.paint.size);
+  check('removing CSS dimensions restores the original canvas size', layout.removed.size === '300,150,600,300', layout.removed.size);
   const sizes = await page.evaluate(async () => {
     const { GlassCanvas } = await import('/src/react.js');
     const root = ReactDOM.createRoot(document.getElementById('root'));

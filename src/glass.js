@@ -463,6 +463,16 @@ export function createGlass(canvas, options = {}) {
   }
 
   // ---- Size ----
+  // Capture the logical dimensions before the first buffer write, even when CSS
+  // currently supplies both axes. Those rules can disappear on a later resize.
+  if (sizeOpt.w == null || sizeOpt.h == null) {
+    const { style, width, height } = canvas;
+    style.containerType = 'size';
+    style.containIntrinsicSize ||= `${width}px ${height}px`;
+    const ratio = getComputedStyle(canvas).aspectRatio;
+    if (!ratio || ratio === 'auto') style.aspectRatio = `${width} / ${height}`;
+  }
+
   function resize(width, height) {
     if (width != null) sizeOpt.w = width;
     if (height != null) sizeOpt.h = height;
@@ -476,21 +486,8 @@ export function createGlass(canvas, options = {}) {
     if (sizeOpt.h != null) canvas.style.height = H + 'px';
     dpr = dprOpt ?? Math.min((typeof window !== 'undefined' && window.devicePixelRatio) || 1, 2);
     const cw = Math.round(W * dpr), ch = Math.round(H * dpr);
-    if (cw !== canvas.width || ch !== canvas.height) {
-      const iw = canvas.width, ih = canvas.height;
-      canvas.width = cw; canvas.height = ch;
-      // Preserve intrinsic dimensions when layout follows the buffer or is hidden.
-      // CSS (including a later stylesheet resize) still controls the box.
-      if (sizeOpt.w == null || sizeOpt.h == null) {
-        const box = canvas.getBoundingClientRect();
-        if (!w || !h || box.width !== w || box.height !== h) {
-          canvas.style.contain = 'size';
-          canvas.style.containIntrinsicSize ||= `${iw}px ${ih}px`;
-          const ratio = getComputedStyle(canvas).aspectRatio;
-          if (!ratio || ratio.startsWith('auto')) canvas.style.aspectRatio = `${iw} / ${ih}`;
-        }
-      }
-    }
+    if (cw !== canvas.width) canvas.width = cw;
+    if (ch !== canvas.height) canvas.height = ch;
     cam.x.x = W / 2; cam.y.x = H / 2;
     sceneStale = true;
     buildLum(); measureTones();
